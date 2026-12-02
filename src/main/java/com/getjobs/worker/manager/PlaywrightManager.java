@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -1917,6 +1918,162 @@ public class PlaywrightManager {
     }
 
     /**
+     * 准备 Boss 扫码登录页并截取二维码图片（Base64 PNG）供前端网页端展示。
+     *
+     * @param forceRefresh 是否强制重新导航刷新登录页
+     */
+    public Map<String, Object> getBossLoginQrCode(boolean forceRefresh) {
+        ensureReady();
+        return callOnPlaywright(() -> {
+            Map<String, Object> result = new HashMap<>();
+            if (bossPage == null) {
+                result.put("success", false);
+                result.put("loggedIn", false);
+                result.put("message", "Boss页面未初始化");
+                return result;
+            }
+
+            if (checkIfLoggedIn()) {
+                setLoginStatus("boss", true);
+                result.put("success", true);
+                result.put("loggedIn", true);
+                result.put("message", "Boss直聘已登录");
+                return result;
+            }
+
+            boolean wasPaused = bossMonitoringPaused;
+            bossMonitoringPaused = true;
+            try {
+                navigateBossToQrLoginPage(forceRefresh);
+                byte[] screenshot = captureBossQrCodeScreenshot();
+                result.put("success", true);
+                result.put("loggedIn", false);
+                result.put("imageBase64", "data:image/png;base64," + Base64.getEncoder().encodeToString(screenshot));
+                result.put("pageUrl", bossPage.url());
+                return result;
+            } finally {
+                bossMonitoringPaused = wasPaused;
+            }
+        });
+    }
+
+    /**
+     * 引导 Boss 页面进入登录页并切换到二维码扫码模式（必须在 Playwright 线程内执行）。
+     */
+    private void navigateBossToQrLoginPage(boolean forceRefresh) {
+        if (bossPage == null) {
+            return;
+        }
+        String currentUrl = null;
+        try {
+            currentUrl = bossPage.url();
+        } catch (Exception ignored) {}
+
+        boolean onLoginPage = currentUrl != null && currentUrl.contains("/web/user/");
+        if (!onLoginPage) {
+            bossPage.navigate(BOSS_URL + "/web/user/?ka=header-login",
+                    new Page.NavigateOptions().setTimeout(30000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
+            try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+        } else if (forceRefresh) {
+            // 已在登录页时，若存在过期“点击刷新”按钮则直接点击；否则重新加载登录页获取新二维码
+            if (!clickBossQrRefreshIfVisible()) {
+                bossPage.navigate(BOSS_URL + "/web/user/?ka=header-login",
+                        new Page.NavigateOptions().setTimeout(30000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
+                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+            }
+        }
+
+        switchBossToQrLoginIfNeeded();
+        // 轮询截图期间若二维码已过期，自动点击“点击刷新”重新生成，避免一直显示过期提示
+        clickBossQrRefreshIfVisible();
+    }
+
+    /**
+     * 若 Boss 二维码已过期（显示“点击刷新”按钮），自动点击刷新并等待新二维码加载。
+     */
+    private boolean clickBossQrRefreshIfVisible() {
+        try {
+            Locator refreshBtn = bossPage.getByText("点击刷新").first();
+            if (isVisibleQuick(refreshBtn)) {
+                refreshBtn.click();
+                log.info("检测到Boss登录二维码已过期，已自动点击刷新");
+                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                return true;
+            }
+        } catch (Exception e) {
+            log.debug("点击Boss二维码刷新按钮失败: {}", e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * 尝试把 Boss 登录页切换到二维码扫码视图。
+     */
+    private void switchBossToQrLoginIfNeeded() {
+        try {
+            // 若二维码区域已经在页面上，直接跳过切换，避免重复点击提示文案
+            Locator qrContainer = bossPage.locator(".qr-code-box, .qr-img-box, .ewm-box, .scan-box, .scan-login-wrapper").first();
+            if (isVisibleQuick(qrContainer)) {
+                return;
+            }
+
+            Locator qrSwitch = bossPage.locator(".btn-sign-switch.ewm-switch").first();
+            if (isVisibleQuick(qrSwitch)) {
+                qrSwitch.click();
+                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                return;
+            }
+            Locator tip = bossPage.getByText("APP扫码登录").first();
+            if (isVisibleQuick(tip)) {
+                tip.click();
+                log.info("已点击包含文本的二维码登录切换提示（APP扫码登录）");
+                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                return;
+            }
+            Locator legacy = bossPage.locator("li.sign-switch-tip").first();
+            if (isVisibleQuick(legacy)) {
+                legacy.click();
+                log.info("已通过旧版选择器切换二维码登录（li.sign-switch-tip）");
+                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+            }
+        } catch (Exception e) {
+            log.debug("切换二维码登录失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 等待并截取 Boss 登录二维码区域，若未匹配到特定容器则退回到登录框或页面截图。
+     */
+    private byte[] captureBossQrCodeScreenshot() {
+        List<String> selectors = List.of(
+                ".qr-code-box img, .qr-img-box img, .ewm-box img, .scan-box img, .scan-login-wrapper img",
+                ".qr-code-box, .qr-img-box, .ewm-box, .scan-box, .scan-login-wrapper",
+                ".sign-form-wrapper, .login-register-content, .sign-form"
+        );
+
+        long deadline = System.currentTimeMillis() + 3500;
+        while (System.currentTimeMillis() < deadline) {
+            for (String selector : selectors) {
+                try {
+                    Locator target = bossPage.locator(selector).first();
+                    if (isVisibleQuick(target)) {
+                        var box = target.boundingBox();
+                        if (box != null && box.width >= 80 && box.height >= 80) {
+                            return target.screenshot();
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+            try { Thread.sleep(300); } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+
+        return bossPage.screenshot(new Page.ScreenshotOptions().setFullPage(false));
+    }
+
+    /**
      * 手动设置平台登录状态（会触发SSE通知）
      *
      * @param platform   平台名称
@@ -1931,45 +2088,17 @@ public class PlaywrightManager {
 
             // Boss平台：在设置未登录状态时，顺带引导到登录页并切换二维码扫码
             if ("boss".equals(platform) && !isLoggedIn) {
-                try {
-                    if (bossPage != null) {
-                        String currentUrl = null;
-                        try { currentUrl = bossPage.url(); } catch (Exception ignored) {}
-
-                        // 避免重复导航：若当前已在登录页则不再二次跳转
-                        if (currentUrl == null || !currentUrl.contains("/web/user/")) {
-                            bossPage.navigate(BOSS_URL + "/web/user/?ka=header-login");
-                            try { Thread.sleep(800); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-                        }
-
-                        // 尝试切换到二维码登录（点击“APP扫码登录”按钮），优先使用新版选择器
-                        try {
-                            Locator qrSwitch = bossPage.locator(".btn-sign-switch.ewm-switch").first();
-                            if (isVisibleQuick(qrSwitch)) {
-                                qrSwitch.click();
-                            } else {
-                                // 兜底：按文本匹配内部提示
-                                Locator tip = bossPage.getByText("APP扫码登录").first();
-                                if (isVisibleQuick(tip)) {
-                                    tip.click();
-                                    log.info("已点击包含文本的二维码登录切换提示（APP扫码登录）");
-                                } else {
-                                    // 兼容旧版选择器
-                                    Locator legacy = bossPage.locator("li.sign-switch-tip").first();
-                                    if (isVisibleQuick(legacy)) {
-                                        legacy.click();
-                                        log.info("已通过旧版选择器切换二维码登录（li.sign-switch-tip）");
-                                    } else {
-                                        log.info("未找到二维码登录切换按钮，保持当前登录页");
-                                    }
-                                }
-                            }
-                        } catch (Exception e) {
-                            log.debug("切换二维码登录失败: {}", e.getMessage());
-                        }
+                Runnable guideTask = () -> {
+                    try {
+                        navigateBossToQrLoginPage(false);
+                    } catch (Exception e) {
+                        log.debug("设置Boss未登录状态时执行登录引导失败: {}", e.getMessage());
                     }
-                } catch (Exception e) {
-                    log.debug("设置Boss未登录状态时执行登录引导失败: {}", e.getMessage());
+                };
+                if (onPlaywrightThread()) {
+                    guideTask.run();
+                } else {
+                    tryRunOnPlaywright(guideTask);
                 }
             }
 

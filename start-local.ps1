@@ -9,7 +9,9 @@ if (-not $env:JAVA_HOME -or -not (Test-Path "$env:JAVA_HOME/bin/java.exe")) {
     $env:JAVA_HOME = $jdk.FullName
 }
 $env:Path = "$env:JAVA_HOME/bin;$env:Path"
-$env:SERVER_ADDRESS = '127.0.0.1'
+if (-not $env:SERVER_ADDRESS) {
+    $env:SERVER_ADDRESS = '0.0.0.0'
+}
 if ($env:JAVA_TOOL_OPTIONS -notmatch 'jdk.net.unixdomain.tmpdir') {
     $env:JAVA_TOOL_OPTIONS = "$env:JAVA_TOOL_OPTIONS -Djdk.net.unixdomain.tmpdir=$env:SystemRoot\Temp".Trim()
 }

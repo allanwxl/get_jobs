@@ -12,8 +12,8 @@ module.exports = {
     turbo: true,
     // 是否自动打开浏览器
     open: true,
-    // 绑定到 IPv4 避免在 Windows 上 ::1 权限问题
-    hostname: '127.0.0.1',
+    // 监听所有网卡以支持局域网访问
+    hostname: '0.0.0.0',
   },
 
   // 生产环境配置

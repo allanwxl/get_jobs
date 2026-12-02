@@ -447,7 +447,8 @@ public class Boss {
                 job.setJobInfo(jobDesc != null ? jobDesc : "");
 
                 // 输出
-                progressCallback.accept("正在投递：" + jobName, i + 1, count);
+                String actionPrefix = Boolean.TRUE.equals(config.getDebugger()) ? "正在扫描（调试模式）：" : "正在投递：";
+                progressCallback.accept(actionPrefix + jobName, i + 1, count);
                 if (resumeSubmission(keyword, job)) {
                     postCount++;
                 }

@@ -72,7 +72,10 @@ public class BossJobService implements JobPlatformService {
 
             // 加载配置（统一从 boss_config 专表读取）
             BossConfig config = configService.getBossConfig();
-            progressCallback.accept(JobProgressMessage.info(PLATFORM, "配置加载成功"));
+            boolean debugMode = Boolean.TRUE.equals(config.getDebugger());
+            log.info("Boss配置加载完成: debugger={}, enableAI={}, keywords={}", debugMode, config.getEnableAI(), config.getKeywords());
+            progressCallback.accept(JobProgressMessage.info(PLATFORM,
+                    debugMode ? "配置加载成功（当前为调试模式：仅扫描岗位，不投递）" : "配置加载成功（正常投递模式）"));
 
             progressCallback.accept(JobProgressMessage.info(PLATFORM, "开始投递任务..."));
 

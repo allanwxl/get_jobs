@@ -6,7 +6,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import Image from 'next/image'
 import { createSSEWithBackoff } from '@/lib/sse'
 import { createPortal } from 'react-dom'
-import { BiBriefcase, BiSave, BiSearch, BiMap, BiMoney, BiBuilding, BiTime, BiBarChart, BiTrash, BiPlus, BiPlay, BiStop, BiLogOut, BiImage, BiUpload, BiZoomIn, BiX } from 'react-icons/bi'
+import { BiBriefcase, BiSave, BiSearch, BiMap, BiMoney, BiBuilding, BiTime, BiBarChart, BiTrash, BiPlus, BiPlay, BiStop, BiLogOut, BiImage, BiUpload, BiZoomIn, BiX, BiQrScan, BiRefresh } from 'react-icons/bi'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -89,6 +89,7 @@ export default function BossPage() {
     sendImgResume: 0,
     allowRepeatChat: 0,
     filterDeadHr: 0,
+    debugger: 1,
   })
   // 关键词显示用（无括号无引号，逗号分隔）
   const [keywordsDisplay, setKeywordsDisplay] = useState<string>('')
@@ -128,6 +129,58 @@ export default function BossPage() {
   const [localResumePreviewUrl, setLocalResumePreviewUrl] = useState<string | null>(null)
   const [showResumePreview, setShowResumePreview] = useState(false)
   const resumeImageInputRef = useRef<HTMLInputElement>(null)
+  const [showQrModal, setShowQrModal] = useState(false)
+  const [qrLoading, setQrLoading] = useState(false)
+  const [qrImage, setQrImage] = useState<string | null>(null)
+  const [qrError, setQrError] = useState<string | null>(null)
+  const qrFetchingRef = useRef(false)
+
+  const fetchBossQrCode = useCallback(async (refresh = false) => {
+    if (qrFetchingRef.current) return
+    qrFetchingRef.current = true
+    try {
+      setQrLoading(true)
+      setQrError(null)
+      const response = await fetch(`${API_BASE}/api/boss/qrcode?refresh=${refresh}`)
+      const data = await response.json()
+      if (data.loggedIn) {
+        setIsLoggedIn(true)
+        setCheckingLogin(false)
+        setShowQrModal(false)
+        return
+      }
+      if (data.success && data.imageBase64) {
+        setQrImage(data.imageBase64)
+      } else {
+        setQrError(data.message || '未能获取到 Boss 登录二维码')
+      }
+    } catch (error) {
+      console.error('Failed to fetch Boss QR code:', error)
+      setQrError(`无法连接后端服务（${API_BASE}），请确认服务已启动`)
+    } finally {
+      qrFetchingRef.current = false
+      setQrLoading(false)
+    }
+  }, [])
+
+  const handleOpenQrLogin = useCallback(() => {
+    setShowQrModal(true)
+    fetchBossQrCode(true)
+  }, [fetchBossQrCode])
+
+  useEffect(() => {
+    if (isLoggedIn && showQrModal) {
+      setShowQrModal(false)
+    }
+  }, [isLoggedIn, showQrModal])
+
+  useEffect(() => {
+    if (!showQrModal || isLoggedIn) return
+    const timer = window.setInterval(() => {
+      fetchBossQrCode(false)
+    }, 4000)
+    return () => window.clearInterval(timer)
+  }, [showQrModal, isLoggedIn, fetchBossQrCode])
 
   useEffect(() => {
     return () => {
@@ -372,9 +425,10 @@ export default function BossPage() {
         const normalizedJobType = jobTypeMatchByCode ? jobTypeMatchByCode.code : (jobTypeMatchByName ? jobTypeMatchByName.code : '')
         setConfig(prev => ({ ...prev, jobType: normalizedJobType }))
 
-        // HR活跃过滤开关：后端为 0/1，前端直接回显为数字
+        // HR活跃过滤与调试模式开关：后端为 0/1，前端直接回显为数字（debugger 默认开启）
         const normalizedFilterDeadHr = (data.config?.filterDeadHr ?? 0)
-        setConfig(prev => ({ ...prev, filterDeadHr: normalizedFilterDeadHr }))
+        const normalizedDebugger = (data.config?.debugger ?? 1)
+        setConfig(prev => ({ ...prev, filterDeadHr: normalizedFilterDeadHr, debugger: normalizedDebugger }))
 
         // 其它多选选项：将中文名称转换为代码以匹配 MultiSelect 的 selected
         setSelectedIndustry(toCodes(data.options.industry || [], parseListString(data.config?.industry)))
@@ -585,6 +639,7 @@ export default function BossPage() {
   const handleStartDelivery = async () => {
     try {
       setIsDelivering(true)
+      await handleSave(true)
       const response = await fetch(`${API_BASE}/api/boss/start`, {
         method: 'POST',
       })
@@ -676,16 +731,21 @@ export default function BossPage() {
                 <BiPlay className="mr-1" /> 检查登录中...
               </Button>
             ) : !isLoggedIn ? (
-              <Button size="sm" disabled className="rounded-full bg-gray-300 text-gray-600 cursor-not-allowed px-4 shadow">
-                <BiPlay className="mr-1" /> 请先登录Boss
-              </Button>
+              <>
+                <Button onClick={handleOpenQrLogin} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
+                  <BiQrScan className="mr-1" /> 扫码登录
+                </Button>
+                <Button size="sm" disabled className="rounded-full bg-gray-300 text-gray-600 cursor-not-allowed px-4 shadow">
+                  <BiPlay className="mr-1" /> 请先登录Boss
+                </Button>
+              </>
             ) : isDelivering ? (
               <Button onClick={handleStopDelivery} size="sm" className="rounded-full bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
                 <BiStop className="mr-1" /> 停止投递
               </Button>
             ) : (
               <Button onClick={handleStartDelivery} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-green-500 hover:from-teal-600 hover:to-green-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
-                <BiPlay className="mr-1" /> 开始投递
+                <BiPlay className="mr-1" /> {config.debugger === 1 ? '开始扫描（不投递）' : '开始投递'}
               </Button>
             )}
             <Button onClick={() => setShowLogoutDialog(true)} size="sm" className="rounded-full bg-gradient-to-r from-red-500 to-pink-500 hover:from-red-600 hover:to-pink-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
@@ -716,9 +776,16 @@ export default function BossPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                <p className="text-sm text-muted-foreground">请在浏览器标签页中登录 Boss 直聘平台，登录成功后系统会自动检测登录状态。</p>
+                <p className="text-sm text-muted-foreground">可直接点击下方“扫码登录Boss”在网页内获取二维码扫码，或在服务器本机的自动化 Chrome 标签页中登录，登录成功后系统会自动检测状态。</p>
                 <p className="text-sm text-muted-foreground">登录成功后，点击“开始投递”按钮启动自动投递任务。</p>
                 <p className="text-sm text-muted-foreground">点击“保存配置”按钮可手动保存当前登录相关信息到数据库。</p>
+                {!checkingLogin && !isLoggedIn && (
+                  <div>
+                    <Button onClick={handleOpenQrLogin} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white px-4 shadow">
+                      <BiQrScan className="mr-1" /> 扫码登录Boss
+                    </Button>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -734,6 +801,25 @@ export default function BossPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
+                <div className="flex flex-col gap-4 rounded-lg border bg-muted/20 p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-1">
+                    <Label htmlFor="debuggerMode" className="text-base font-medium">仅扫描岗位不投递（调试模式）</Label>
+                    <p className="text-sm text-muted-foreground">
+                      开启后仅按筛选条件遍历搜索岗位并保存详情到“投递分析”，不会打开聊天框或向 HR 发送消息。修改后请点击“保存配置”，下次启动任务生效。
+                    </p>
+                  </div>
+                  <button
+                    id="debuggerMode"
+                    type="button"
+                    role="switch"
+                    aria-checked={config.debugger === 1}
+                    aria-label="仅扫描岗位不投递（调试模式）"
+                    onClick={() => setConfig(prev => ({ ...prev, debugger: prev.debugger === 1 ? 0 : 1 }))}
+                    className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${config.debugger === 1 ? 'bg-primary' : 'bg-muted-foreground/40'}`}
+                  >
+                    <span aria-hidden="true" className={`pointer-events-none block h-5 w-5 rounded-full bg-background shadow-lg ring-0 transition-transform ${config.debugger === 1 ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                  </button>
+                </div>
                 <div className="space-y-2 rounded-lg border bg-muted/20 p-4">
                   <Label htmlFor="sayHi">自定义打招呼语</Label>
                   <textarea
@@ -1302,6 +1388,73 @@ export default function BossPage() {
                     className={`rounded-full px-4 ${saveResult.success ? 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white' : 'bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white'}`}
                   >
                     知道了
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+
+      {/* Boss 直聘扫码登录弹框 */}
+      {showQrModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl w-full max-w-md border border-gray-200 dark:border-neutral-800 animate-in fade-in zoom-in-95">
+            <Card className="border-0">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-lg flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <BiQrScan className="text-teal-500" />
+                    Boss直聘扫码登录
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowQrModal(false)}
+                    className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    aria-label="关闭"
+                  >
+                    <BiX className="text-xl" />
+                  </button>
+                </CardTitle>
+                <CardDescription>
+                  请使用 Boss直聘 APP 扫描下方二维码，手机确认登录后弹窗会自动关闭
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex min-h-[260px] items-center justify-center rounded-xl border bg-muted/20 p-4">
+                  {qrImage ? (
+                    <img
+                      src={qrImage}
+                      alt="Boss直聘登录二维码"
+                      className="max-h-[340px] w-auto rounded-lg border bg-white p-2 object-contain shadow-sm"
+                    />
+                  ) : qrLoading ? (
+                    <p className="text-sm text-muted-foreground">正在加载二维码，请稍候...</p>
+                  ) : (
+                    <p className="text-sm text-red-500 text-center">{qrError || '未能加载二维码'}</p>
+                  )}
+                </div>
+                {qrError && qrImage && (
+                  <p className="text-xs text-red-500 text-center">{qrError}</p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={qrLoading}
+                    onClick={() => fetchBossQrCode(true)}
+                    className="rounded-full px-4"
+                  >
+                    <BiRefresh className={`mr-1 ${qrLoading ? 'animate-spin' : ''}`} />
+                    {qrLoading ? '刷新中...' : '刷新二维码'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setShowQrModal(false)}
+                    className="rounded-full px-4"
+                  >
+                    关闭
                   </Button>
                 </div>
               </CardContent>

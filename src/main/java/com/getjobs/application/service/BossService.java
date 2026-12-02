@@ -311,13 +311,14 @@ public class BossService {
         BossConfig config = new BossConfig();
 
         if (entity == null) {
-            log.warn("boss_config 表为空，使用默认空配置");
+            log.warn("boss_config 表为空，使用默认配置（默认开启调试模式）");
+            config.setDebugger(true);
             return config;
         }
 
-        // 文本与布尔/数值
+        // 文本与布尔/数值（debugger 未配置时默认开启，仅扫描不投递）
         config.setSayHi(entity.getSayHi());
-        config.setDebugger(entity.getDebugger() != null && entity.getDebugger() == 1);
+        config.setDebugger(entity.getDebugger() == null || entity.getDebugger() == 1);
         config.setEnableAI(entity.getEnableAi() != null && entity.getEnableAi() == 1);
         config.setFilterDeadHR(entity.getFilterDeadHr() != null && entity.getFilterDeadHr() == 1);
         config.setSendImgResume(entity.getSendImgResume() != null && entity.getSendImgResume() == 1);
@@ -1170,10 +1171,7 @@ public class BossService {
         try {
             ensureBossDataColumnOrder();
             conn = dataSource.getConnection();
-            try (Statement st = conn.createStatement()) {
-                try { st.execute("PRAGMA wal_checkpoint(TRUNCATE)"); } catch (Exception ignore) {}
-                try { st.execute("VACUUM"); } catch (Exception ignore) {}
-            }
+            compactBossDatabase(conn);
             long total = scalarCount(conn, "SELECT COUNT(*) FROM boss_data");
             resp.put("success", true);
             resp.put("message", "刷新完成");
@@ -1186,5 +1184,34 @@ public class BossService {
             try { if (conn != null) conn.close(); } catch (Exception ignore) {}
         }
         return resp;
+    }
+
+    /**
+     * 清空 boss_data 表中的所有岗位分析数据并整理数据库空间。
+     */
+    public Map<String, Object> clearBossData() {
+        Map<String, Object> resp = new HashMap<>();
+        try {
+            long deleted = bossJobDataMapper.delete(null);
+            try (Connection conn = dataSource.getConnection()) {
+                compactBossDatabase(conn);
+            } catch (Exception ignore) {}
+            log.info("已清空 boss_data 表，共删除 {} 条记录", deleted);
+            resp.put("success", true);
+            resp.put("deleted", deleted);
+            resp.put("message", String.format("已清除 %d 条岗位数据", deleted));
+        } catch (Exception e) {
+            log.warn("清空boss_data失败: {}", e.getMessage());
+            resp.put("success", false);
+            resp.put("message", "清除数据失败: " + e.getMessage());
+        }
+        return resp;
+    }
+
+    private void compactBossDatabase(Connection conn) {
+        try (Statement st = conn.createStatement()) {
+            try { st.execute("PRAGMA wal_checkpoint(TRUNCATE)"); } catch (Exception ignore) {}
+            try { st.execute("VACUUM"); } catch (Exception ignore) {}
+        } catch (Exception ignore) {}
     }
 }

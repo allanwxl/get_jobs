@@ -175,6 +175,23 @@ public class BossController {
         return ResponseEntity.ok(bossJobService.getStatus());
     }
 
+    /** GET - 获取Boss登录二维码截图（供管理页与局域网设备直接扫码） */
+    @GetMapping("/qrcode")
+    public ResponseEntity<Map<String, Object>> getBossQrCode(
+            @RequestParam(defaultValue = "false") boolean refresh) {
+        try {
+            Map<String, Object> result = playwrightManager.getBossLoginQrCode(refresh);
+            return ResponseEntity.ok(result);
+        } catch (Exception e) {
+            log.error("获取Boss登录二维码失败", e);
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("loggedIn", false);
+            response.put("message", "获取二维码失败: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+
     private void sendBossProgress(JobProgressMessage message) {
         List<SseEmitter> deadEmitters = new CopyOnWriteArrayList<>();
         for (SseEmitter emitter : bossProgressEmitters) {

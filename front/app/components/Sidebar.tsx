@@ -27,7 +27,7 @@ export default function Sidebar() {
     const check = async () => {
       if (checking) return
       setChecking(true)
-      const baseUrl = process.env.API_BASE_URL || `${API_BASE}`
+      const baseUrl = API_BASE
 
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 3000)

@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
 import PageHeader from "@/app/components/PageHeader"
-import { BiRefresh, BiDownload, BiBarChart, BiLineChart, BiPieChart, BiBriefcase } from "react-icons/bi"
+import { BiRefresh, BiDownload, BiBarChart, BiLineChart, BiPieChart, BiBriefcase, BiTrash } from "react-icons/bi"
 
 type NameValue = { name: string; value: number }
 type BucketValue = { bucket: string; value: number }
@@ -246,6 +246,9 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
   const [loadingList, setLoadingList] = useState(false)
   const [reloading, setReloading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [showClearDialog, setShowClearDialog] = useState(false)
+  const [clearNotice, setClearNotice] = useState<{ success: boolean; message: string } | null>(null)
   const [filterHeadhunter, setFilterHeadhunter] = useState<boolean>(false)
 
   // 查看全文弹窗
@@ -395,6 +398,28 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
       console.error("reload failed", e)
     } finally {
       setReloading(false)
+    }
+  }
+
+  const onClearData = async () => {
+    try {
+      setClearing(true)
+      setClearNotice(null)
+      const res = await fetch(`${API_BASE}/api/boss/data`, { method: "DELETE" })
+      const data = await res.json()
+      if (data.success) {
+        setShowClearDialog(false)
+        setClearNotice({ success: true, message: data.message || "岗位数据已清除" })
+        await loadList(1, size)
+        await loadStats()
+      } else {
+        setClearNotice({ success: false, message: data.message || "清除数据失败" })
+      }
+    } catch (e) {
+      console.error("clear data failed", e)
+      setClearNotice({ success: false, message: "清除数据失败，请检查后端服务是否正常" })
+    } finally {
+      setClearing(false)
     }
   }
 
@@ -617,7 +642,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
             </div>
           </div>
 
-          <div className="mt-4 flex gap-3">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <Button
               onClick={async () => {
                 await loadList(1, size)
@@ -633,7 +658,22 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
             <Button variant="outline" onClick={onReload} disabled={reloading}>
               <BiRefresh className="mr-2" /> 刷新数据
             </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setClearNotice(null)
+                setShowClearDialog(true)
+              }}
+              disabled={clearing || loadingList}
+            >
+              <BiTrash className="mr-2" /> {clearing ? "清除中..." : "清除数据"}
+            </Button>
           </div>
+          {clearNotice && !showClearDialog && (
+            <p className={`mt-3 text-sm ${clearNotice.success ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"}`}>
+              {clearNotice.message}
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -895,6 +935,50 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
           </div>
       </CardContent>
       </Card>
+
+      {/* 清除数据确认弹框 */}
+      {showClearDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl w-[92%] max-w-sm border border-gray-200 dark:border-neutral-800 animate-in fade-in zoom-in-95">
+            <Card className="border-0">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-lg flex items-center gap-2">
+                  <BiTrash className="text-red-500" />
+                  确认清除数据
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-0 space-y-4">
+                <p className="text-sm text-muted-foreground">
+                  确定要清空所有 Boss 投递分析岗位数据吗？清除后无法恢复，但不会影响平台配置、黑名单和登录状态。
+                </p>
+                {clearNotice && !clearNotice.success && (
+                  <p className="text-sm text-red-500">{clearNotice.message}</p>
+                )}
+                <div className="flex justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setShowClearDialog(false)}
+                    disabled={clearing}
+                    className="rounded-full px-4"
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={onClearData}
+                    disabled={clearing}
+                    className="rounded-full px-4"
+                  >
+                    {clearing ? "清除中..." : "确认清除"}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
 
       {/* 查看全文弹框 */}
       {showTextDialog && (

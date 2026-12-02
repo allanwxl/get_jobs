@@ -97,4 +97,12 @@ public class BossAnalyticsController {
     public Map<String, Object> reload() {
         return bossService.reloadBossData();
     }
+
+    /**
+     * 清空 boss_data 中的岗位分析数据
+     */
+    @DeleteMapping("/data")
+    public Map<String, Object> clearData() {
+        return bossService.clearBossData();
+    }
 }

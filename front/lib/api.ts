@@ -11,10 +11,31 @@
  *
  * 也就是说：平时改端口只改 front/server.config.js 和后端 application.yaml 两处。
  */
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE ||
-  process.env.API_BASE_URL ||
-  'http://localhost:9527'
+function resolveApiBase(): string {
+  if (process.env.NEXT_PUBLIC_API_BASE) {
+    return process.env.NEXT_PUBLIC_API_BASE
+  }
+
+  const configured = process.env.API_BASE_URL || 'http://localhost:9527'
+
+  // 浏览器端访问时，若配置为 localhost/127.0.0.1，则自动跟随当前访问域名（支持局域网 IP 访问）
+  if (typeof window !== 'undefined') {
+    try {
+      const parsed = new URL(configured)
+      if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+        const protocol = window.location.protocol === 'https:' ? 'https:' : parsed.protocol
+        const port = parsed.port || '9527'
+        return `${protocol}//${window.location.hostname}:${port}`
+      }
+    } catch {
+      return `http://${window.location.hostname}:9527`
+    }
+  }
+
+  return configured
+}
+
+export const API_BASE = resolveApiBase()
 
 /** 拼接后端接口地址，path 以 / 开头，例如 apiUrl('/api/boss/config') */
 export function apiUrl(path: string): string {

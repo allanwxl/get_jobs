@@ -1,7 +1,7 @@
 {
   "boss_config": [
     {
-      "debugger": 0,
+      "debugger": 1,
       "wait_time": 10,
       "keywords": "[\"大模型\",\"Python\",\"Golang\",\"Java\"]",
       "city_code": "上海",
