@@ -17,6 +17,7 @@ import com.getjobs.worker.boss.BossConfig;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -73,6 +74,29 @@ public class BossService {
             }
         } catch (java.sql.SQLException e) {
             throw new IllegalStateException("无法初始化Boss重复沟通配置", e);
+        }
+    }
+
+    /** 为旧数据库补充 boss_data.is_agency 列，避免查询和标记中介报错。 */
+    @jakarta.annotation.PostConstruct
+    public void ensureBossDataAgencyColumn() {
+        if (dataSource == null) return;
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            boolean tableExists = false;
+            Set<String> names = new java.util.HashSet<>();
+            try (ResultSet columns = statement.executeQuery("PRAGMA table_info('boss_data')")) {
+                while (columns.next()) {
+                    tableExists = true;
+                    names.add(columns.getString("name"));
+                }
+            }
+            if (tableExists && !names.contains("is_agency")) {
+                statement.executeUpdate("ALTER TABLE boss_data ADD COLUMN is_agency INTEGER NOT NULL DEFAULT 0");
+                log.info("已为 boss_data 表补充 is_agency 列（默认 0）");
+            }
+        } catch (Exception e) {
+            log.warn("检查或补充 boss_data.is_agency 列失败: {}", e.getMessage());
         }
     }
 
@@ -548,6 +572,7 @@ public class BossService {
      * 若不满足，则进行一次在线迁移：创建新表、复制数据、替换旧表。
      */
     public void ensureBossDataColumnOrder() {
+        ensureBossDataAgencyColumn();
         java.sql.Connection conn = null;
         try {
             conn = dataSource.getConnection();
@@ -597,19 +622,22 @@ public class BossService {
                         "introduce TEXT, " +
                         "financing_stage TEXT, " +
                         "company_scale TEXT, " +
+                        "is_agency INTEGER NOT NULL DEFAULT 0, " +
                         "created_at TEXT, " +
                         "updated_at TEXT" +
                         ")";
                 stmt.execute(createSql);
 
+                boolean hasAgencyCol = cols.stream().anyMatch(c -> "is_agency".equalsIgnoreCase(c));
+                String agencySelectExpr = hasAgencyCol ? "COALESCE(is_agency, 0)" : "0";
                 String copySql = "INSERT INTO boss_data_new (" +
                         "id, encrypt_id, encrypt_user_id, company_name, job_name, salary, location, experience, degree, " +
                         "hr_name, hr_position, hr_active_status, delivery_status, job_description, job_url, recruitment_status, " +
-                        "company_address, industry, introduce, financing_stage, company_scale, created_at, updated_at" +
+                        "company_address, industry, introduce, financing_stage, company_scale, is_agency, created_at, updated_at" +
                         ") SELECT " +
                         "id, encrypt_id, encrypt_user_id, company_name, job_name, salary, location, experience, degree, " +
                         "hr_name, hr_position, hr_active_status, delivery_status, job_description, job_url, recruitment_status, " +
-                        "company_address, industry, introduce, financing_stage, company_scale, created_at, updated_at " +
+                        "company_address, industry, introduce, financing_stage, company_scale, " + agencySelectExpr + ", created_at, updated_at " +
                         "FROM boss_data";
                 stmt.execute(copySql);
 
@@ -656,10 +684,80 @@ public class BossService {
      */
     public void insertBossJob(BossJobDataEntity entity) {
         if (entity == null) return;
+        if (entity.getIsAgency() == null) {
+            int inheritedAgency = 0;
+            String companyName = entity.getCompanyName() != null ? entity.getCompanyName().trim() : "";
+            if (!companyName.isEmpty() && bossJobDataMapper != null) {
+                QueryWrapper<BossJobDataEntity> agencyCheck = new QueryWrapper<>();
+                agencyCheck.eq("company_name", companyName)
+                        .eq("is_agency", 1)
+                        .last("LIMIT 1");
+                Long agencyCount = bossJobDataMapper.selectCount(agencyCheck);
+                if (agencyCount != null && agencyCount > 0) {
+                    inheritedAgency = 1;
+                }
+            }
+            entity.setIsAgency(inheritedAgency);
+        }
         LocalDateTime now = LocalDateTime.now();
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         bossJobDataMapper.insert(entity);
+    }
+
+    /**
+     * 标记或取消标记岗位（及同公司全部岗位）为中介，并联动 Boss 公司黑名单。
+     *
+     * @param id     boss_data 主键 ID
+     * @param agency true 为标记中介并加入公司黑名单；false 为取消标记并移出公司黑名单
+     * @return 更新结果；记录不存在时返回 null
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> markBossJobAgency(Long id, boolean agency) {
+        if (id == null) {
+            throw new IllegalArgumentException("岗位ID不能为空");
+        }
+        BossJobDataEntity target = bossJobDataMapper.selectById(id);
+        if (target == null) {
+            return null;
+        }
+
+        String companyName = target.getCompanyName() != null ? target.getCompanyName().trim() : "";
+        int nextAgency = agency ? 1 : 0;
+
+        com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<BossJobDataEntity> uw =
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<>();
+        if (!companyName.isEmpty()) {
+            uw.eq("company_name", companyName);
+        } else {
+            uw.eq("id", id);
+        }
+        uw.set("is_agency", nextAgency)
+          .set("updated_at", LocalDateTime.now());
+        int updatedCount = bossJobDataMapper.update(null, uw);
+
+        boolean blacklistSynced = false;
+        if (!companyName.isEmpty()) {
+            if (agency) {
+                addBlacklist("company", companyName);
+            } else {
+                removeBlacklist("company", companyName);
+            }
+            blacklistSynced = true;
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("success", true);
+        result.put("id", id);
+        result.put("companyName", companyName);
+        result.put("isAgency", nextAgency);
+        result.put("updatedCount", updatedCount);
+        result.put("blacklistSynced", blacklistSynced);
+        result.put("blacklisted", agency && blacklistSynced);
+        result.put("message", agency
+                ? (blacklistSynced ? String.format("已将【%s】标记为中介并加入公司黑名单", companyName) : "已标记为中介")
+                : (blacklistSynced ? String.format("已取消【%s】的中介标记并移出公司黑名单", companyName) : "已取消中介标记"));
+        return result;
     }
 
     /**
@@ -933,6 +1031,23 @@ public class BossService {
             String keyword,
             boolean filterHeadhunter
     ) {
+        return getBossStats(statuses, location, experience, degree, minK, maxK, keyword, filterHeadhunter, false);
+    }
+
+    /**
+     * 获取投递分析统计与图表数据（按筛选条件）
+     */
+    public StatsResponse getBossStats(
+            List<String> statuses,
+            String location,
+            String experience,
+            String degree,
+            Double minK,
+            Double maxK,
+            String keyword,
+            boolean filterHeadhunter,
+            boolean filterAgency
+    ) {
         StatsResponse resp = new StatsResponse();
         resp.kpi = new Kpi();
         Charts charts = new Charts();
@@ -947,47 +1062,19 @@ public class BossService {
         charts.hrActivity = new ArrayList<>();
 
         try {
-            // 构造与列表相同的筛选条件
-            QueryWrapper<BossJobDataEntity> wrapper = new QueryWrapper<>();
-            if (statuses != null && !statuses.isEmpty()) {
-                wrapper.in("delivery_status", statuses);
-            }
-            if (StringUtils.isNotBlank(location)) wrapper.eq("location", location);
-            if (StringUtils.isNotBlank(experience)) wrapper.eq("experience", experience);
-            if (StringUtils.isNotBlank(degree)) wrapper.eq("degree", degree);
-
-            if (StringUtils.isNotBlank(keyword)) {
-                wrapper.and(w -> w.like("company_name", keyword)
-                        .or().like("job_name", keyword)
-                        .or().like("hr_name", keyword));
-            }
-            if (filterHeadhunter) {
-                wrapper.and(w -> w.isNull("hr_position").or().notLike("hr_position", "猎头"));
-            }
-            wrapper.orderByDesc("created_at");
-
+            QueryWrapper<BossJobDataEntity> wrapper = buildBossJobQueryWrapper(
+                    statuses, location, experience, degree, keyword, filterHeadhunter, filterAgency
+            );
             List<BossJobDataEntity> all = bossJobDataMapper.selectList(wrapper);
 
-            // 内存进行薪资区间过滤（按中位数K）
-            List<BossJobDataEntity> filtered = new ArrayList<>();
-            double sumMedian = 0.0; long countMedian = 0;
-            for (BossJobDataEntity e : all) {
+            List<BossJobDataEntity> filtered = filterJobsBySalary(all, minK, maxK);
+            double sumMedian = 0.0;
+            long countMedian = 0;
+            for (BossJobDataEntity e : filtered) {
                 SalaryInfo info = parseSalary(e.getSalary());
-                boolean passSalary;
-                if (minK == null && maxK == null) {
-                    passSalary = true;
-                } else {
-                    if (info == null || info.medianK == null) passSalary = false; // 面议或不可解析
-                    else {
-                        boolean ok = true;
-                        if (minK != null) ok = ok && (info.medianK >= minK);
-                        if (maxK != null) ok = ok && (info.medianK <= maxK);
-                        passSalary = ok;
-                    }
-                }
-                if (passSalary) {
-                    filtered.add(e);
-                    if (info != null && info.medianK != null) { sumMedian += info.medianK; countMedian++; }
+                if (info != null && info.medianK != null) {
+                    sumMedian += info.medianK;
+                    countMedian++;
                 }
             }
 
@@ -1108,9 +1195,56 @@ public class BossService {
             int size,
             boolean filterHeadhunter
     ) {
+        return listBossJobs(statuses, location, experience, degree, minK, maxK, keyword, page, size, filterHeadhunter, false);
+    }
+
+    /**
+     * 列表查询（分页 + 筛选 + 关键词 + 薪资区间基于中位数K）
+     */
+    public PagedResult listBossJobs(
+            List<String> statuses,
+            String location,
+            String experience,
+            String degree,
+            Double minK,
+            Double maxK,
+            String keyword,
+            int page,
+            int size,
+            boolean filterHeadhunter,
+            boolean filterAgency
+    ) {
         if (page <= 0) page = 1;
         if (size <= 0) size = 20;
 
+        QueryWrapper<BossJobDataEntity> wrapper = buildBossJobQueryWrapper(
+                statuses, location, experience, degree, keyword, filterHeadhunter, filterAgency
+        );
+        List<BossJobDataEntity> all = bossJobDataMapper.selectList(wrapper);
+        List<BossJobDataEntity> filtered = filterJobsBySalary(all, minK, maxK);
+
+        int total = filtered.size();
+        int from = Math.max(0, (page - 1) * size);
+        int to = Math.min(total, from + size);
+        List<BossJobDataEntity> pageItems = from >= to ? Collections.emptyList() : filtered.subList(from, to);
+
+        PagedResult result = new PagedResult();
+        result.items = pageItems;
+        result.total = total;
+        result.page = page;
+        result.size = size;
+        return result;
+    }
+
+    private QueryWrapper<BossJobDataEntity> buildBossJobQueryWrapper(
+            List<String> statuses,
+            String location,
+            String experience,
+            String degree,
+            String keyword,
+            boolean filterHeadhunter,
+            boolean filterAgency
+    ) {
         QueryWrapper<BossJobDataEntity> wrapper = new QueryWrapper<>();
         if (statuses != null && !statuses.isEmpty()) {
             wrapper.in("delivery_status", statuses);
@@ -1129,37 +1263,33 @@ public class BossService {
         if (filterHeadhunter) {
             wrapper.and(w -> w.isNull("hr_position").or().notLike("hr_position", "猎头"));
         }
-
-        wrapper.orderByDesc("created_at");
-
-        // 取符合条件的记录（猎头已在查询阶段过滤），随后在内存进行薪资区间过滤与分页
-        List<BossJobDataEntity> all = bossJobDataMapper.selectList(wrapper);
-
-        List<BossJobDataEntity> filtered = new ArrayList<>();
-        for (BossJobDataEntity e : all) {
-            if (minK == null && maxK == null) {
-                filtered.add(e);
-            } else {
-                SalaryInfo info = parseSalary(e.getSalary());
-                if (info == null || info.medianK == null) continue; // 面议或不可解析
-                boolean ok = true;
-                if (minK != null) ok = ok && (info.medianK >= minK);
-                if (maxK != null) ok = ok && (info.medianK <= maxK);
-                if (ok) filtered.add(e);
-            }
+        // 查询阶段过滤已标记中介
+        if (filterAgency) {
+            wrapper.and(w -> w.isNull("is_agency").or().eq("is_agency", 0));
         }
 
-        int total = filtered.size();
-        int from = Math.max(0, (page - 1) * size);
-        int to = Math.min(total, from + size);
-        List<BossJobDataEntity> pageItems = from >= to ? Collections.emptyList() : filtered.subList(from, to);
+        wrapper.orderByDesc("created_at");
+        return wrapper;
+    }
 
-        PagedResult result = new PagedResult();
-        result.items = pageItems;
-        result.total = total;
-        result.page = page;
-        result.size = size;
-        return result;
+    private List<BossJobDataEntity> filterJobsBySalary(
+            List<BossJobDataEntity> all,
+            Double minK,
+            Double maxK
+    ) {
+        if (minK == null && maxK == null) {
+            return all;
+        }
+        List<BossJobDataEntity> filtered = new ArrayList<>();
+        for (BossJobDataEntity e : all) {
+            SalaryInfo info = parseSalary(e.getSalary());
+            if (info == null || info.medianK == null) continue; // 面议或不可解析
+            boolean ok = true;
+            if (minK != null) ok = ok && (info.medianK >= minK);
+            if (maxK != null) ok = ok && (info.medianK <= maxK);
+            if (ok) filtered.add(e);
+        }
+        return filtered;
     }
 
     /**

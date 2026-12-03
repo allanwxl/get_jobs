@@ -7,7 +7,9 @@ import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
 import PageHeader from "@/app/components/PageHeader"
+import { Tooltip } from "@/components/ui/tooltip"
 import { BiRefresh, BiDownload, BiBarChart, BiLineChart, BiPieChart, BiBriefcase, BiTrash } from "react-icons/bi"
+import { Flag, RotateCcw } from "lucide-react"
 import { downloadCsv } from "@/lib/csv"
 
 type NameValue = { name: string; value: number }
@@ -55,6 +57,7 @@ type BossJob = {
   financingStage?: string
   companyScale?: string
   jobDescription?: string
+  isAgency?: number
   createdAt?: string
 }
 
@@ -251,6 +254,9 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
   const [showClearDialog, setShowClearDialog] = useState(false)
   const [clearNotice, setClearNotice] = useState<{ success: boolean; message: string } | null>(null)
   const [filterHeadhunter, setFilterHeadhunter] = useState<boolean>(false)
+  const [filterAgency, setFilterAgency] = useState<boolean>(false)
+  const [markingJobId, setMarkingJobId] = useState<number | null>(null)
+  const [actionNotice, setActionNotice] = useState<{ success: boolean; message: string } | null>(null)
 
   // 查看全文弹窗
   const [showTextDialog, setShowTextDialog] = useState(false)
@@ -303,12 +309,12 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
     setInputSize(size)
   }, [size])
 
-  // 勾选“过滤猎头岗位”后自动刷新列表（从第1页开始）
+  // 勾选“过滤猎头岗位”或“过滤已标中介”后自动刷新列表（从第1页开始）
   useEffect(() => {
     loadList(1, size)
     loadStats()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterHeadhunter])
+  }, [filterHeadhunter, filterAgency])
 
   // 仅显示日期（YYYY-MM-DD）
   const formatDateOnly = (s?: string) => {
@@ -324,7 +330,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
     return s.slice(0, 10)
   }
 
-  const loadList = async (toPage = page, toSize = size) => {
+  const buildFilterParams = () => {
     const params = new URLSearchParams()
     if (statuses.length) params.set("statuses", statuses.join(","))
     if (location) params.set("location", location)
@@ -334,6 +340,12 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
     if (maxK) params.set("maxK", String(Number(maxK)))
     if (keyword) params.set("keyword", keyword)
     if (filterHeadhunter) params.set("filterHeadhunter", "true")
+    if (filterAgency) params.set("filterAgency", "true")
+    return params
+  }
+
+  const loadList = async (toPage = page, toSize = size) => {
+    const params = buildFilterParams()
     params.set("page", String(toPage))
     params.set("size", String(toSize))
 
@@ -341,11 +353,14 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
       setLoadingList(true)
       const res = await fetch(`${API_BASE}/api/boss/list?${params.toString()}`)
       const data: PagedResult = await res.json()
-      // 前端兜底过滤猎头（避免后端未更新导致的显示异常）
+      // 前端兜底过滤猎头和已标中介（避免后端未更新导致的显示异常）
       const filteredItems = (data.items || []).filter(it => {
-        if (!filterHeadhunter) return true
-        const hp = (it.hrPosition || "").toLowerCase()
-        return !(hp.includes("猎头") || hp.includes("獵頭"))
+        if (filterHeadhunter) {
+          const hp = (it.hrPosition || "").toLowerCase()
+          if (hp.includes("猎头") || hp.includes("獵頭")) return false
+        }
+        if (filterAgency && it.isAgency === 1) return false
+        return true
       })
       setItems(filteredItems)
       setTotal(data.total || 0)
@@ -360,15 +375,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
 
   // 统计图加载：与列表共享相同筛选条件
   const loadStats = async () => {
-    const params = new URLSearchParams()
-    if (statuses.length) params.set("statuses", statuses.join(","))
-    if (location) params.set("location", location)
-    if (experience) params.set("experience", experience)
-    if (degree) params.set("degree", degree)
-    if (minK) params.set("minK", String(Number(minK)))
-    if (maxK) params.set("maxK", String(Number(maxK)))
-    if (keyword) params.set("keyword", keyword)
-    if (filterHeadhunter) params.set("filterHeadhunter", "true")
+    const params = buildFilterParams()
 
     try {
       setLoadingStats(true)
@@ -424,19 +431,50 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
     }
   }
 
+  const onToggleAgency = async (job: BossJob) => {
+    const nextAgency = job.isAgency !== 1
+    try {
+      setMarkingJobId(job.id)
+      setActionNotice(null)
+      const res = await fetch(`${API_BASE}/api/boss/jobs/${job.id}/agency`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agency: nextAgency }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        setActionNotice({ success: false, message: data.message || "更新中介标记失败" })
+        return
+      }
+      const nextFlag = nextAgency ? 1 : 0
+      const targetCompany = (job.companyName || "").trim()
+      if (filterAgency && nextFlag === 1) {
+        await loadList(page, size)
+        await loadStats()
+      } else {
+        setItems((prev) =>
+          prev.map((it) => {
+            const sameCompany = targetCompany
+              ? (it.companyName || "").trim() === targetCompany
+              : it.id === job.id
+            return sameCompany ? { ...it, isAgency: nextFlag } : it
+          })
+        )
+      }
+      setActionNotice({ success: true, message: data.message || (nextAgency ? "已标记为中介" : "已取消中介标记") })
+    } catch (e) {
+      console.error("toggle agency failed", e)
+      setActionNotice({ success: false, message: "标记中介失败，请检查后端服务是否正常" })
+    } finally {
+      setMarkingJobId(null)
+    }
+  }
+
   const exportCSV = async () => {
     try {
       setExporting(true)
       // 组装当前筛选条件
-      const baseParams = new URLSearchParams()
-      if (statuses.length) baseParams.set("statuses", statuses.join(","))
-      if (location) baseParams.set("location", location)
-      if (experience) baseParams.set("experience", experience)
-      if (degree) baseParams.set("degree", degree)
-      if (minK) baseParams.set("minK", String(Number(minK)))
-      if (maxK) baseParams.set("maxK", String(Number(maxK)))
-      if (keyword) baseParams.set("keyword", keyword)
-      if (filterHeadhunter) baseParams.set("filterHeadhunter", "true")
+      const baseParams = buildFilterParams()
 
       // 分页抓取，直到获取全部数据
       const pageSize = 1000
@@ -451,11 +489,15 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         const res = await fetch(`${API_BASE}/api/boss/list?${params.toString()}`)
         const data: PagedResult = await res.json()
         let chunk = data.items || []
-        // 导出也做兜底过滤，确保CSV不含猎头岗位
-        if (filterHeadhunter) {
+        // 导出也做兜底过滤，确保CSV不含猎头或已标中介岗位
+        if (filterHeadhunter || filterAgency) {
           chunk = chunk.filter(it => {
-            const hp = (it.hrPosition || "").toLowerCase()
-            return !(hp.includes("猎头") || hp.includes("獵頭"))
+            if (filterHeadhunter) {
+              const hp = (it.hrPosition || "").toLowerCase()
+              if (hp.includes("猎头") || hp.includes("獵頭")) return false
+            }
+            if (filterAgency && it.isAgency === 1) return false
+            return true
           })
         }
         if (currentPage === 1) totalCount = data.total || chunk.length
@@ -468,6 +510,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         "公司名称",
         "岗位名称",
         "薪资",
+        "岗位描述",
         "地点",
         "经验",
         "学历",
@@ -482,13 +525,14 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         "公司规模",
         "融资阶段",
         "公司介绍",
-        "岗位描述",
         "创建时间",
+        "是否中介",
       ]
       const rows = all.map((it) => [
         it.companyName || "",
         it.jobName || "",
         it.salary || "",
+        it.jobDescription || "",
         it.location || "",
         it.experience || "",
         it.degree || "",
@@ -503,8 +547,8 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         it.companyScale || "",
         it.financingStage || "",
         it.introduce || "",
-        it.jobDescription || "",
         it.createdAt || "",
+        it.isAgency === 1 ? "是" : "否",
       ])
       downloadCsv(`boss_jobs_${new Date().toISOString().slice(0, 10)}.csv`, header, rows)
     } catch (e) {
@@ -620,6 +664,22 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
                 />
                 <span className="inline-flex h-4 w-4 items-center justify-center rounded-md border border-white/30 bg-white/10 shadow-inner transition-all peer-checked:bg-teal-400/60 peer-checked:border-teal-300/80"></span>
                 过滤猎头岗位
+              </label>
+              <label
+                className={`group inline-flex items-center gap-2 text-sm rounded-full px-3 py-1.5 transition-all border backdrop-blur-sm ${
+                  filterAgency
+                    ? "border-amber-300/60 bg-gradient-to-r from-amber-500/15 to-orange-500/15 text-amber-900 dark:text-amber-200 shadow"
+                    : "border-white/20 bg-white/8 text-foreground/80 hover:bg-white/12"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={filterAgency}
+                  onChange={(e) => setFilterAgency(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <span className="inline-flex h-4 w-4 items-center justify-center rounded-md border border-white/30 bg-white/10 shadow-inner transition-all peer-checked:bg-amber-400/60 peer-checked:border-amber-300/80"></span>
+                过滤已标中介
               </label>
             </div>
           </div>
@@ -788,17 +848,27 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
       {/* 列表 */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2"><BiBriefcase /> 岗位数据</CardTitle>
-          <CardDescription>支持筛选、导出与刷新</CardDescription>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2"><BiBriefcase /> 岗位数据</CardTitle>
+              <CardDescription>支持筛选、导出、悬停预览岗位描述与标记中介</CardDescription>
+            </div>
+            {actionNotice && (
+              <p className={`text-xs sm:text-sm ${actionNotice.success ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                {actionNotice.message}
+              </p>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto rounded-xl border border-stroke/30 dark:border-strokedark/30 shadow-lg">
-            <table className="w-full min-w-[2368px] table-fixed border-separate border-spacing-0 bg-white dark:bg-blacksection">
+            <table className="w-full min-w-[2520px] table-fixed border-separate border-spacing-0 bg-white dark:bg-blacksection">
               <thead>
                 <tr className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/30 dark:to-indigo-950/30">
                   <th className="w-[160px] sticky left-0 z-20 bg-[#eef4ff] dark:bg-[#19223c] px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">公司名称</th>
                   <th className="w-[192px] sticky left-[160px] z-20 bg-[#eef4ff] dark:bg-[#19223c] px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">岗位名称</th>
                   <th className="w-[96px] sticky left-[352px] z-20 bg-[#eef4ff] dark:bg-[#19223c] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] dark:shadow-[2px_0_8px_-2px_rgba(0,0,0,0.5)] px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">薪资</th>
+                  <th className="w-56 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">岗位描述</th>
                   <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">地点</th>
                   <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">经验</th>
                   <th className="w-20 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">学历</th>
@@ -813,14 +883,14 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
                   <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">公司规模</th>
                   <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">融资阶段</th>
                   <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">公司介绍</th>
-                  <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">岗位描述</th>
                   <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800">创建时间</th>
+                  <th className="w-[128px] sticky right-0 z-20 bg-[#eef4ff] dark:bg-[#19223c] shadow-[-2px_0_6px_-2px_rgba(15,23,42,0.12)] dark:shadow-[-2px_0_8px_-2px_rgba(0,0,0,0.5)] px-3 py-3.5 text-center text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-l border-gray-200 dark:border-gray-700">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {items.length === 0 ? (
                   <tr>
-                    <td colSpan={19} className="px-4 py-12 text-center text-muted-foreground bg-gray-50 dark:bg-gray-900/20">
+                    <td colSpan={20} className="px-4 py-12 text-center text-muted-foreground bg-gray-50 dark:bg-gray-900/20">
                       <div className="flex flex-col items-center gap-3">
                         <BiBriefcase className="text-4xl text-gray-300 dark:text-gray-600" />
                         <p className="text-sm">暂无数据</p>
@@ -829,6 +899,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
                   </tr>
                 ) : (
                   items.map((it, idx) => {
+                    const isAgency = it.isAgency === 1
                     const rowBgClass = idx % 2 === 0
                       ? 'bg-white dark:bg-blacksection group-hover:bg-[#f2f7ff] dark:group-hover:bg-[#212b46]'
                       : 'bg-[#f8fafc] dark:bg-[#171b2e] group-hover:bg-[#f2f7ff] dark:group-hover:bg-[#212b46]'
@@ -843,13 +914,38 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
                       }`}
                     >
                       <td className={`sticky left-0 z-10 px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 transition-colors ${cellBorderClass} ${rowBgClass}`}>
-                        <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.companyName || '-'} onClick={() => openTextDialog("公司名称", it.companyName)}>{it.companyName || '-'}</div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="truncate cursor-pointer hover:text-primary transition-colors min-w-0 flex-1" title={it.companyName || '-'} onClick={() => openTextDialog("公司名称", it.companyName)}>{it.companyName || '-'}</div>
+                          {isAgency && (
+                            <span className="shrink-0 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-1.5 py-0.5 text-[11px] font-medium leading-none">
+                              中介
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className={`sticky left-[160px] z-10 px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 transition-colors ${cellBorderClass} ${rowBgClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.jobName || '-'} onClick={() => openTextDialog("岗位名称", it.jobName)}>{it.jobName || '-'}</div>
                       </td>
                       <td className={`sticky left-[352px] z-10 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] dark:shadow-[2px_0_8px_-2px_rgba(0,0,0,0.5)] px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 transition-colors ${cellBorderClass} ${rowBgClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.salary || '-'} onClick={() => openTextDialog("薪资", it.salary)}>{it.salary || '-'}</div>
+                      </td>
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
+                        <Tooltip content={it.jobDescription} title="岗位描述">
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            className="truncate cursor-pointer hover:text-primary transition-colors focus:outline-none focus:text-primary"
+                            onClick={() => openTextDialog("岗位描述", it.jobDescription)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault()
+                                openTextDialog("岗位描述", it.jobDescription)
+                              }
+                            }}
+                          >
+                            {it.jobDescription || '-'}
+                          </div>
+                        </Tooltip>
                       </td>
                       <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.location || '-'} onClick={() => openTextDialog("地点", it.location)}>{it.location || '-'}</div>
@@ -897,11 +993,25 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
                       <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.introduce || '-'} onClick={() => openTextDialog("公司介绍", it.introduce)}>{it.introduce || '-'}</div>
                       </td>
-                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
-                        <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.jobDescription || '-'} onClick={() => openTextDialog("岗位描述", it.jobDescription)}>{it.jobDescription || '-'}</div>
-                      </td>
                       <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={formatDateOnly(it.createdAt) || '-'} onClick={() => openTextDialog("创建时间", formatDateOnly(it.createdAt))}>{formatDateOnly(it.createdAt) || '-'}</div>
+                      </td>
+                      <td className={`sticky right-0 z-10 shadow-[-2px_0_6px_-2px_rgba(15,23,42,0.12)] dark:shadow-[-2px_0_8px_-2px_rgba(0,0,0,0.5)] px-3 py-2 text-center whitespace-nowrap align-top border-l border-gray-200 dark:border-gray-700 transition-colors ${cellBorderClass} ${rowBgClass}`}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={markingJobId === it.id}
+                          onClick={() => onToggleAgency(it)}
+                          className={`h-7 px-2.5 text-xs rounded-full gap-1 ${
+                            isAgency
+                              ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-900/50"
+                              : "border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-800/70 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                          }`}
+                        >
+                          {isAgency ? <RotateCcw className="h-3 w-3" /> : <Flag className="h-3 w-3" />}
+                          {markingJobId === it.id ? "处理中..." : isAgency ? "取消中介" : "标记为中介"}
+                        </Button>
                       </td>
                     </tr>
                   )})

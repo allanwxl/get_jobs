@@ -77,6 +77,9 @@ public class BossJobDataEntity {
     @TableField("company_scale")
     private String companyScale;
 
+    @TableField("is_agency")
+    private Integer isAgency;
+
     @TableField("created_at")
     private LocalDateTime createdAt;
 

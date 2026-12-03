@@ -2,6 +2,7 @@ package com.getjobs.application.controller;
 
 import com.getjobs.application.entity.BossJobDataEntity;
 import com.getjobs.application.service.BossService;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Arrays;
@@ -32,15 +33,10 @@ public class BossAnalyticsController {
             @RequestParam(value = "minK", required = false) Double minK,
             @RequestParam(value = "maxK", required = false) Double maxK,
             @RequestParam(value = "keyword", required = false) String keyword,
-            @RequestParam(value = "filterHeadhunter", required = false) Boolean filterHeadhunter
+            @RequestParam(value = "filterHeadhunter", required = false) Boolean filterHeadhunter,
+            @RequestParam(value = "filterAgency", required = false) Boolean filterAgency
     ) {
-        List<String> statusList = null;
-        if (statuses != null && !statuses.trim().isEmpty()) {
-            statusList = Arrays.stream(statuses.split(","))
-                    .map(String::trim)
-                    .filter(s -> !s.isEmpty())
-                    .collect(Collectors.toList());
-        }
+        List<String> statusList = parseStatuses(statuses);
         return bossService.getBossStats(
                 statusList,
                 location,
@@ -49,7 +45,8 @@ public class BossAnalyticsController {
                 minK,
                 maxK,
                 keyword,
-                filterHeadhunter != null && filterHeadhunter
+                Boolean.TRUE.equals(filterHeadhunter),
+                Boolean.TRUE.equals(filterAgency)
         );
     }
 
@@ -66,16 +63,11 @@ public class BossAnalyticsController {
             @RequestParam(value = "maxK", required = false) Double maxK,
             @RequestParam(value = "keyword", required = false) String keyword,
             @RequestParam(value = "filterHeadhunter", required = false) Boolean filterHeadhunter,
+            @RequestParam(value = "filterAgency", required = false) Boolean filterAgency,
             @RequestParam(value = "page", required = false, defaultValue = "1") Integer page,
             @RequestParam(value = "size", required = false, defaultValue = "20") Integer size
     ) {
-        List<String> statusList = null;
-        if (statuses != null && !statuses.trim().isEmpty()) {
-            statusList = Arrays.stream(statuses.split(","))
-                    .map(String::trim)
-                    .filter(s -> !s.isEmpty())
-                    .collect(Collectors.toList());
-        }
+        List<String> statusList = parseStatuses(statuses);
         return bossService.listBossJobs(
                 statusList,
                 location,
@@ -86,8 +78,46 @@ public class BossAnalyticsController {
                 keyword,
                 page,
                 size,
-                filterHeadhunter != null && filterHeadhunter
+                Boolean.TRUE.equals(filterHeadhunter),
+                Boolean.TRUE.equals(filterAgency)
         );
+    }
+
+    /**
+     * 标记或取消标记岗位（及同公司岗位）为中介，并联动 Boss 公司黑名单
+     */
+    @PostMapping("/jobs/{id}/agency")
+    public ResponseEntity<Map<String, Object>> markAgency(
+            @PathVariable("id") Long id,
+            @RequestBody(required = false) Map<String, Object> body
+    ) {
+        boolean agency = true;
+        if (body != null && body.containsKey("agency")) {
+            Object raw = body.get("agency");
+            if (raw instanceof Boolean b) {
+                agency = b;
+            } else if (raw != null) {
+                agency = Boolean.parseBoolean(String.valueOf(raw));
+            }
+        }
+        Map<String, Object> res = bossService.markBossJobAgency(id, agency);
+        if (res == null) {
+            return ResponseEntity.status(404).body(Map.of(
+                    "success", false,
+                    "message", "未找到对应岗位记录"
+            ));
+        }
+        return ResponseEntity.ok(res);
+    }
+
+    private List<String> parseStatuses(String statuses) {
+        if (statuses == null || statuses.trim().isEmpty()) {
+            return null;
+        }
+        return Arrays.stream(statuses.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .collect(Collectors.toList());
     }
 
     /**
