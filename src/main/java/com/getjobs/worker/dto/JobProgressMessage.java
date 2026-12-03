@@ -18,7 +18,7 @@ public class JobProgressMessage {
     private String platform;
 
     /**
-     * 消息类型 (info, progress, success, error, warning)
+     * 消息类型 (info, progress, success, error, warning, paused)
      */
     private String type;
 
@@ -75,5 +75,12 @@ public class JobProgressMessage {
      */
     public static JobProgressMessage warning(String platform, String message) {
         return new JobProgressMessage(platform, "warning", message, null, null, System.currentTimeMillis());
+    }
+
+    /**
+     * 创建暂停消息（如触发滑块/安全验证）
+     */
+    public static JobProgressMessage paused(String platform, String message, Integer current, Integer total) {
+        return new JobProgressMessage(platform, "paused", message, current, total, System.currentTimeMillis());
     }
 }

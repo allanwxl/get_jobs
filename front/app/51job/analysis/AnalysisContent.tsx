@@ -57,6 +57,7 @@ type PagedResult51 = {
 }
 
 import { API_BASE } from "@/lib/api"
+import { downloadCsv } from "@/lib/csv"
 const CATEGORY_COLORS = [
   "#3b82f6","#10b981","#f59e0b","#ef4444","#6366f1","#22c55e","#fb7185","#a78bfa","#f97316","#06b6d4"
 ]
@@ -167,8 +168,7 @@ export default function AnalysisContent({ showHeader = false }:{ showHeader?: bo
       const rows = all.map(it=>[
         it.companyName||"", it.jobName||"", it.salary||"", it.location||"", it.experience||"", it.degree||"", it.hrName||"", it.deliveryStatus||"", it.jobUrl||"", it.industry||"", it.companyScale||"", it.publishTime||"", it.createdAt||""
       ])
-      const csv = [header,...rows].map(r=>r.map(v=> (String(v).includes(",")?`"${String(v).replace(/"/g,'""')}"`:String(v))).join(",")).join("\n")
-      const blob = new Blob([csv],{ type:"text/csv;charset=utf-8;" }); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=`job51_jobs_${new Date().toISOString().slice(0,10)}.csv`; a.click(); URL.revokeObjectURL(url)
+      downloadCsv(`job51_jobs_${new Date().toISOString().slice(0,10)}.csv`, header, rows)
     }catch(e){ console.error("export CSV failed",e); alert("导出失败，请稍后重试") } finally { setExporting(false) }
   }
 

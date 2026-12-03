@@ -315,6 +315,22 @@ public class JobController {
         }
     }
 
+    /** 获取51job登录二维码截图（供管理页与局域网设备直接扫码） */
+    @GetMapping("/51job/qrcode")
+    public ResponseEntity<Map<String, Object>> get51jobQrCode(
+            @RequestParam(defaultValue = "false") boolean refresh) {
+        try {
+            return ResponseEntity.ok(playwrightManager.getPlatformLoginQrCode("51job", refresh));
+        } catch (Exception e) {
+            log.error("获取51job登录二维码失败", e);
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("loggedIn", false);
+            response.put("message", "获取二维码失败: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+
     /** 退出51job登录 */
     @PostMapping("/51job/logout")
     public ResponseEntity<Map<String, Object>> logout51job() {

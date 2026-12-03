@@ -64,6 +64,24 @@ public class LiepinController {
     }
 
     /**
+     * 获取猎聘登录二维码截图（供管理页与局域网设备直接扫码）
+     */
+    @GetMapping("/qrcode")
+    public ResponseEntity<Map<String, Object>> getLiepinQrCode(
+            @RequestParam(defaultValue = "false") boolean refresh) {
+        try {
+            return ResponseEntity.ok(playwrightManager.getPlatformLoginQrCode("liepin", refresh));
+        } catch (Exception e) {
+            log.error("获取猎聘登录二维码失败", e);
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("loggedIn", false);
+            response.put("message", "获取二维码失败: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+
+    /**
      * 启动猎聘自动投递任务
      * @return 响应结果
      */

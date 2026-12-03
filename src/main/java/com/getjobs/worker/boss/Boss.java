@@ -61,6 +61,8 @@ public class Boss {
     private ProgressCallback progressCallback;
     @Setter
     private Supplier<Boolean> shouldStopCallback;
+    @Setter
+    private BossPauseCheckpoint resumeCheckpoint;
 
     private final List<Job> resultList = new ArrayList<>();
 
@@ -109,18 +111,35 @@ public class Boss {
      * 执行投递
      */
     public int execute() {
-        for (String cityCode : config.getCityCode()) {
-            if (shouldStopCallback != null && Boolean.TRUE.equals(shouldStopCallback.get())) {
-                progressCallback.accept("用户取消投递", 0, 0);
+        List<String> cities = config != null && config.getCityCode() != null ? config.getCityCode() : List.of();
+        int startCityIndex = resumeCheckpoint != null ? Math.max(0, resumeCheckpoint.cityIndex()) : 0;
+        for (int cityIndex = startCityIndex; cityIndex < cities.size(); cityIndex++) {
+            String cityCode = cities.get(cityIndex);
+            if (isStopRequested()) {
+                notifyProgress("用户取消投递", 0, 0);
                 break;
             }
-            postJobByCity(cityCode);
-            if (shouldStopCallback != null && Boolean.TRUE.equals(shouldStopCallback.get())) {
-                progressCallback.accept("用户取消投递", 0, 0);
+            int startKeywordIndex = (resumeCheckpoint != null && cityIndex == resumeCheckpoint.cityIndex())
+                    ? Math.max(0, resumeCheckpoint.keywordIndex()) : 0;
+            int startJobIndex = (resumeCheckpoint != null && cityIndex == resumeCheckpoint.cityIndex())
+                    ? Math.max(0, resumeCheckpoint.jobIndex()) : 0;
+            postJobByCity(cityIndex, cityCode, startKeywordIndex, startJobIndex);
+            if (isStopRequested()) {
+                notifyProgress("用户取消投递", 0, 0);
                 break;
             }
         }
         return resultList.size();
+    }
+
+    private boolean isStopRequested() {
+        return shouldStopCallback != null && Boolean.TRUE.equals(shouldStopCallback.get());
+    }
+
+    private void notifyProgress(String message, Integer current, Integer total) {
+        if (progressCallback != null) {
+            progressCallback.accept(message, current, total);
+        }
     }
 
     /**
@@ -224,12 +243,14 @@ public class Boss {
         return result;
     }
 
-    private void postJobByCity(String cityCode) {
+    private void postJobByCity(int cityIndex, String cityCode, int startKeywordIndex, int startJobIndex) {
         String searchUrl = getSearchUrl(cityCode);
-        for (String keyword : config.getKeywords()) {
+        List<String> keywords = config != null && config.getKeywords() != null ? config.getKeywords() : List.of();
+        for (int keywordIndex = startKeywordIndex; keywordIndex < keywords.size(); keywordIndex++) {
+            String keyword = keywords.get(keywordIndex);
             // 检查是否需要停止
-            if (shouldStopCallback.get()) {
-                progressCallback.accept("用户取消投递", 0, 0);
+            if (isStopRequested()) {
+                notifyProgress("用户取消投递", 0, 0);
                 return;
             }
 
@@ -238,10 +259,10 @@ public class Boss {
             String encodedKeyword = URLEncoder.encode(keyword, StandardCharsets.UTF_8);
 
             String url = searchUrl + (searchUrl.contains("?") ? "&" : "?") + "query=" + encodedKeyword;
-            // 单个关键词失败不该让整个投递任务中止，下面整段都包在 try 里
+            // 单个关键词失败不该让整个投递任务中止，下面整段都包在 try 里（滑块验证暂停异常除外）
             try {
             // 进列表页 + 等列表渲染，整段带重试
-            openJobListWithRetry(keyword, url, cityCode);
+            openJobListWithRetry(cityIndex, keywordIndex, cityCode, keyword, url);
 
             // 1. 基于 footer 出现滚动到底，确保加载全部岗位
             int lastCount = -1;
@@ -253,10 +274,11 @@ public class Boss {
             boolean loadedAll = false;
             for (int i = 0; i < 300; i++) {
                 // 停止检查：滚动加载过程中也要及时响应
-                if (shouldStopCallback != null && Boolean.TRUE.equals(shouldStopCallback.get())) {
-                    progressCallback.accept("用户取消投递", 0, 0);
+                if (isStopRequested()) {
+                    notifyProgress("用户取消投递", 0, 0);
                     return;
                 }
+                checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, 0, 0);
                 // 滚动加载期间 Boss 会频繁增删 frame，Playwright 派发这些事件时可能
                 // 引用到已销毁的 frame（Object doesn't exist: frame@...），异常会顺着
                 // 当时在飞的那个调用抛出来。这类异常和调用本身无关，跳过这一轮继续滚就行。
@@ -300,6 +322,7 @@ public class Boss {
                         break;
                     }
                 } catch (Exception e) {
+                    checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, 0, 0);
                     if (!isStaleObjectError(e)) {
                         throw e;
                     }
@@ -317,7 +340,7 @@ public class Boss {
             // 统计最终岗位数量
             int loadedCount = countJobCards();
             log.info("【{}】岗位已全部加载，总数:{}", keyword, loadedCount);
-            progressCallback.accept("岗位加载完成：" + keyword, 0, loadedCount);
+            notifyProgress("岗位加载完成：" + keyword, 0, loadedCount);
 
             // 2. 回到页面顶部
             page.evaluate("window.scrollTo(0, 0);");
@@ -326,12 +349,19 @@ public class Boss {
             // 3. 逐个遍历所有岗位
             Locator cards = page.locator("//ul[contains(@class, 'rec-job-list')]//li[contains(@class, 'job-card-box')]");
             int count = cards.count();
-            for (int i = 0; i < count; i++) {
+            int initialJobIndex = (keywordIndex == startKeywordIndex && startJobIndex > 0)
+                    ? Math.min(startJobIndex, count) : 0;
+            if (initialJobIndex > 0) {
+                log.info("【{}】从断点继续遍历岗位：第 {}/{} 个", keyword, initialJobIndex + 1, count);
+                notifyProgress(String.format("从断点继续遍历：%s（%d/%d）", keyword, initialJobIndex, count), initialJobIndex, count);
+            }
+            for (int i = initialJobIndex; i < count; i++) {
                 // 检查是否需要停止
-                if (shouldStopCallback != null && Boolean.TRUE.equals(shouldStopCallback.get())) {
-                    progressCallback.accept("用户取消投递", i, count);
+                if (isStopRequested()) {
+                    notifyProgress("用户取消投递", i, count);
                     return;
                 }
+                checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, i, count);
 
                 // 重新获取卡片，避免元素过期
                 cards = page.locator("//ul[contains(@class, 'rec-job-list')]//li[contains(@class, 'job-card-box')]");
@@ -362,6 +392,7 @@ public class Boss {
                 } catch (Throwable ignore) {
                 }
                 PlaywrightUtil.sleep(1);
+                checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, i, count);
 
                 // 统一从请求返回的 JSON 中获取数据并做过滤
                 String jobName = null;
@@ -448,8 +479,8 @@ public class Boss {
 
                 // 输出
                 String actionPrefix = Boolean.TRUE.equals(config.getDebugger()) ? "正在扫描（调试模式）：" : "正在投递：";
-                progressCallback.accept(actionPrefix + jobName, i + 1, count);
-                if (resumeSubmission(keyword, job)) {
+                notifyProgress(actionPrefix + jobName, i + 1, count);
+                if (resumeSubmission(keyword, job, cityIndex, keywordIndex, cityCode, i, count)) {
                     postCount++;
                 }
 
@@ -464,22 +495,15 @@ public class Boss {
                 // 按 wait_time 降速，别把风控刷出来
                 pauseBetweenJobs();
 
-                // 停顿期间可能已经被弹到安全验证页，发现了就停下来等人工过验证，
-                // 而不是继续闷头点下去（继续点只会让后面的关键词全部失败）
-                if (isSecurityVerifyUrl(safeUrl())) {
-                    log.warn("【{}】遍历过程中被跳转到安全验证页：{}", keyword, safeUrl());
-                    if (progressCallback != null) {
-                        progressCallback.accept("触发Boss安全校验，请在浏览器中手动完成验证", i + 1, count);
-                    }
-                    waitForSliderVerify(page);
-                }
+                // 停顿期间可能已经被弹到安全验证页，发现了就立刻暂停爬取进程并记录断点
+                checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, i + 1, count);
             }
             log.info("【{}】岗位已投递完毕！已投递岗位数量:{}", keyword, postCount);
+            } catch (BossSliderVerifyException pauseEx) {
+                throw pauseEx;
             } catch (Exception e) {
                 log.error("【{}】处理失败，跳过该关键词继续下一个：{}", keyword, e.getMessage(), e);
-                if (progressCallback != null) {
-                    progressCallback.accept("关键词[" + keyword + "]失败已跳过：" + e.getMessage(), 0, 0);
-                }
+                notifyProgress("关键词[" + keyword + "]失败已跳过：" + e.getMessage(), 0, 0);
             }
         }
     }
@@ -694,7 +718,7 @@ public class Boss {
      * 所以落地之后如果条件对不上，会再做一次同标签页跳转 —— 此时已经是热会话 + 同源 referer，
      * 和冷启动直闯不是一回事。UI 搜索任何一步失败都会退回原来的直接跳转，不影响主流程。
      */
-    private void openJobList(String keyword, String targetUrl, String cityCode) {
+    private void openJobList(int cityIndex, int keywordIndex, String keyword, String targetUrl, String cityCode) {
         boolean uiSearchDone = USE_UI_SEARCH && searchFromHomePage(keyword);
         if (!uiSearchDone) {
             navigateToJobList(targetUrl);
@@ -702,7 +726,7 @@ public class Boss {
             log.info("【{}】UI搜索已落地，补充筛选条件跳转：{}", keyword, targetUrl);
             navigateToJobList(targetUrl);
         }
-        warnIfSecurityCheck(keyword);
+        warnIfSecurityCheck(cityIndex, keywordIndex, cityCode, keyword);
     }
 
     /**
@@ -879,15 +903,17 @@ public class Boss {
      * 进入岗位列表并等列表渲染出来，整段带重试。
      * Boss 首页/列表页在登录态下会连着跳好几次，一次失败很正常。
      */
-    private void openJobListWithRetry(String keyword, String targetUrl, String cityCode) {
+    private void openJobListWithRetry(int cityIndex, int keywordIndex, String cityCode, String keyword, String targetUrl) {
         // 只重试一次：每次都要走导航(最长45秒×2) + 等列表(15秒×3)，
         // 试三轮的话一个关键词失败要耗掉好几分钟，界面上看着就是"卡住不动"
         RuntimeException last = null;
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
-                openJobList(keyword, targetUrl, cityCode);
-                waitForJobList();
+                openJobList(cityIndex, keywordIndex, keyword, targetUrl, cityCode);
+                waitForJobList(cityIndex, keywordIndex, cityCode, keyword);
                 return;
+            } catch (BossSliderVerifyException pauseEx) {
+                throw pauseEx;
             } catch (RuntimeException e) {
                 last = e;
                 log.warn("【{}】进入岗位列表失败（第{}/2次）：{}", keyword, attempt,
@@ -925,7 +951,7 @@ public class Boss {
      * 等待岗位列表容器出现，带重试。
      * 页面在这期间可能还在跳转，一次失败不代表真的没有列表。
      */
-    private void waitForJobList() {
+    private void waitForJobList(int cityIndex, int keywordIndex, String cityCode, String keyword) {
         // Boss 改版频繁，推荐页和搜索结果页的容器类名不一样。
         // 用逗号把候选选择器拼成一个，让 Playwright 一次性等"任意一个先出现"，
         // 不要逐个 8 秒串行试 —— 那样一轮就要 48 秒，页面正常时也慢得像卡死。
@@ -938,16 +964,19 @@ public class Boss {
                 "li.job-card-wrapper");
 
         for (int attempt = 1; attempt <= 3; attempt++) {
+            checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, 0, 0);
             try {
                 page.waitForSelector(containers,
                         new Page.WaitForSelectorOptions().setTimeout(15_000));
                 log.info("岗位列表容器已出现（第{}次尝试）", attempt);
                 return;
             } catch (Exception e) {
+                checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, 0, 0);
                 log.warn("等待岗位列表失败（第{}/3次），当前页面: {}", attempt, safeUrl());
                 settleAfterNavigation();
             }
         }
+        checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, 0, 0);
         dumpListPageStructure();
         throw new IllegalStateException("岗位列表始终未出现，当前页面: " + safeUrl());
     }
@@ -982,29 +1011,25 @@ public class Boss {
     }
 
     /**
-     * 落地后检查是否被弹到风控/验证页，日志里能直接看出是哪一步触发的。
+     * 落地后检查是否被弹到风控/验证页，发现后立刻暂停爬取并记录断点。
      */
-    private void warnIfSecurityCheck(String keyword) {
-        String url = page.url();
-        if (url == null) {
-            return;
-        }
-        if (isSecurityVerifyUrl(url)) {
-            log.warn("【{}】进入岗位列表时被跳转到验证页：{}", keyword, url);
-            if (progressCallback != null) {
-                progressCallback.accept("触发Boss安全校验，请手动完成验证", 0, 0);
-            }
-            waitForSliderVerify(page);
-        }
+    private void warnIfSecurityCheck(int cityIndex, int keywordIndex, String cityCode, String keyword) {
+        checkSliderVerifyAndPause(page, cityIndex, keywordIndex, cityCode, keyword, 0, 0);
     }
 
     /**
      * 备注：目前Boss无法通过新标签页打开立即沟通按钮，所以只能点击更多详情，然后从更多详情里打开聊天按钮
      */
-    @SneakyThrows
     private boolean resumeSubmission(String keyword, Job job) {
+        return resumeSubmission(keyword, job, 0, 0, "", 0, 0);
+    }
+
+    @SneakyThrows
+    private boolean resumeSubmission(String keyword, Job job,
+                                     int cityIndex, int keywordIndex, String cityCode,
+                                     int jobIndex, int totalJobs) {
         // 若收到停止指令，直接短路返回
-        if (shouldStopCallback != null && Boolean.TRUE.equals(shouldStopCallback.get())) {
+        if (isStopRequested()) {
             log.info("停止指令已触发，跳过投递 | 公司：{} | 岗位：{}", job.getCompanyName(), job.getJobName());
             return false;
         }
@@ -1032,6 +1057,11 @@ public class Boss {
         try (BossChatNavigator navigator = new BossChatNavigator(detailPage)) {
             detailPage.navigate(detailUrl);
             PlaywrightUtil.sleep(1);
+            String detailCurrentUrl = safePageUrl(detailPage);
+            if (isSecurityVerifyUrl(detailCurrentUrl)) {
+                try { detailPage.close(); } catch (Exception ignore) {}
+                throw sliderPauseException(cityIndex, keywordIndex, cityCode, keyword, jobIndex, totalJobs, detailCurrentUrl);
+            }
 
             // 3. 根据开关选择是否允许对已沟通过的Boss再次发送消息
             Locator chatBtn = detailPage.locator("a.btn-startchat, a.op-btn-chat");
@@ -1798,7 +1828,7 @@ public class Boss {
      * div.geetest_success_correct 那一套），而原来的判断只认 verify-slider，
      * 导致真正遇到验证时程序把关键词当失败跳过，人也不知道要去过验证。
      */
-    private static boolean isSecurityVerifyUrl(String url) {
+    public static boolean isSecurityVerifyUrl(String url) {
         if (url == null) {
             return false;
         }
@@ -1808,28 +1838,40 @@ public class Boss {
                 || url.contains("security-check");
     }
 
-    private void waitForSliderVerify(Page page) {
-        // 最多等待5分钟（防呆，防止死循环）
-        long start = System.currentTimeMillis();
-        while (true) {
-            String url = page.url();
-            if (isSecurityVerifyUrl(url)) {
-                progressCallback.accept("请手动完成Boss直聘滑块验证，通过后在控制台回车继续...", 0, 0);
-                System.out.println("\n【滑块验证】请手动完成Boss直聘滑块验证，通过后在控制台回车继续…");
-                try {
-                    System.in.read();
-                } catch (Exception e) {
-                    log.error("等待滑块验证输入异常: {}", e.getMessage());
-                }
-                PlaywrightUtil.sleep(1);
-                // 验证通过后页面url会变，循环再检测一次
-                continue;
-            }
-            if ((System.currentTimeMillis() - start) > 5 * 60 * 1000) {
-                throw new RuntimeException("滑块验证超时！");
-            }
-            break;
+    private void checkSliderVerifyAndPause(Page targetPage,
+                                           int cityIndex,
+                                           int keywordIndex,
+                                           String cityCode,
+                                           String keyword,
+                                           int jobIndex,
+                                           int totalJobs) {
+        String url = safePageUrl(targetPage);
+        if (isSecurityVerifyUrl(url)) {
+            throw sliderPauseException(cityIndex, keywordIndex, cityCode, keyword, jobIndex, totalJobs, url);
         }
+    }
+
+    private BossSliderVerifyException sliderPauseException(int cityIndex,
+                                                           int keywordIndex,
+                                                           String cityCode,
+                                                           String keyword,
+                                                           int jobIndex,
+                                                           int totalJobs,
+                                                           String verifyUrl) {
+        log.warn("【{}】检测到Boss安全/滑块验证页，立即暂停爬取进程并记录断点 (cityIndex={}, keywordIndex={}, jobIndex={}, url={})",
+                keyword, cityIndex, keywordIndex, jobIndex, verifyUrl);
+        BossPauseCheckpoint checkpoint = new BossPauseCheckpoint(
+                cityIndex,
+                keywordIndex,
+                cityCode,
+                keyword,
+                jobIndex,
+                totalJobs,
+                resultList.size(),
+                verifyUrl,
+                System.currentTimeMillis()
+        );
+        return new BossSliderVerifyException(checkpoint);
     }
 
 

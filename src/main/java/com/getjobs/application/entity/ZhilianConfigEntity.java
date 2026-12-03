@@ -23,6 +23,9 @@ public class ZhilianConfigEntity {
     /** 薪资范围（中文名或代码，单值） */
     private String salary;
 
+    /** 调试模式：1开启(仅扫描不投递)，0关闭 */
+    private Integer debugger;
+
     /** 创建时间 */
     private LocalDateTime createdAt;
 

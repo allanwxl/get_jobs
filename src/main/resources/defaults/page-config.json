@@ -25,6 +25,7 @@
   ],
   "liepin_config": [
     {
+      "debugger": 1,
       "keywords": "[\"大模型\",\"Python\",\"Golang\",\"Java\"]",
       "city": "上海",
       "salary_code": "15$30"
@@ -32,6 +33,7 @@
   ],
   "job51_config": [
     {
+      "debugger": 1,
       "keywords": "[\"java\", \"python\", \"go\", \"golang\", \"大模型\", \"软件工程师\"]",
       "job_area": "[\"上海\"]",
       "salary": "[\"不限\"]"
@@ -39,6 +41,7 @@
   ],
   "zhilian_config": [
     {
+      "debugger": 1,
       "keywords": "[\"大模型\",\"Java\",\"Python\",\"Golang\"]",
       "city_code": "538",
       "salary": "35000,50000"

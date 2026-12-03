@@ -34,6 +34,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -723,64 +724,43 @@ public class PlaywrightManager {
             log.debug("等待猎聘页面网络空闲失败: {}", e.getMessage());
         }
 
-        // 初始化登录状态并通知（如果有SSE连接会立即推送）
-        setLoginStatus("liepin", checkIfLiepinLoggedIn());
+        // 初始化登录状态并通知（如果有SSE连接会立即推送）；未登录时仅初始化引导一次进入扫码页
+        boolean liepinLoggedIn = checkIfLiepinLoggedIn();
+        if (!liepinLoggedIn) {
+            prepareLiepinQrLoginPage(false);
+        }
+        setLoginStatus("liepin", liepinLoggedIn);
         // 设置登录状态监控
         setupLiepinLoginMonitoring(liepinPage);
     }
 
     /**
-     * 检查猎聘是否已登录
-     * 已登录：能找到用户头像 <img class="header-quick-menu-user-photo" ...>
-     * 未登录：能找到 <span id="header-quick-menu-login">登录/注册</span>
+     * 检查猎聘是否已登录（纯只读检测，避免后台轮询期间触发页面跳转）
+     * 已登录：存在用户信息容器或用户头像
+     * 未登录：处于 /login 页面或存在登录入口
      */
     private boolean checkIfLiepinLoggedIn() {
         try {
-            // 先检查“登录/注册”入口是否可见，若可见则明确未登录
+            if (liepinPage == null) {
+                return false;
+            }
+
+            String currentUrl = null;
+            try { currentUrl = liepinPage.url(); } catch (Exception ignored) {}
+            if (currentUrl != null && currentUrl.contains("/login")) {
+                return false;
+            }
+
+            // 检查“登录/注册”入口是否可见，若可见则明确未登录
             try {
                 Locator loginEntry = liepinPage.locator(
-                    "#header-quick-menu-login, a[href*='login'], a[data-key='login'], button[data-key='login'], text=/登录|注册/").first();
+                    "#header-quick-menu-login, a[href*='login'], a[data-key='login'], button[data-key='login']").first();
                 if (isVisibleQuick(loginEntry)) {
-                    log.info("检测到未登录猎聘，保持在登录页或首页等待扫码登录");
-                    // 若不在登录页，则导航到登录页并尝试切换二维码
-                    String currentUrl = null;
-                    try { currentUrl = liepinPage.url(); } catch (Exception ignored) {}
-                    try {
-                        if (currentUrl == null || !currentUrl.contains("/login")) {
-                            liepinPage.navigate("https://www.liepin.com/login");
-                            try { Thread.sleep(800); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-                        }
-                        // 优先点击官方切换二维码的容器
-                        Locator qrSwitch = liepinPage.locator(".switch-type-mask-img-box").first();
-                        if (isVisibleQuick(qrSwitch)) {
-                            qrSwitch.click();
-                            log.info("已切换到猎聘二维码登录页面，等待用户扫码...");
-                        } else {
-                            // 兼容新版页面：图片资源名包含 qrcode-btn，需要点击其父级按钮
-                            Locator qrImg = liepinPage.locator("img[src*='qrcode-btn']").first();
-                            if (qrImg.count() > 0 && isVisibleQuick(qrImg)) {
-                                try {
-                                    // 尝试点击父节点或最近的可点击容器
-                                    qrImg.click();
-                                } catch (Exception ignored) {
-                                    try {
-                                        Locator parentBtn = qrImg.locator("xpath=ancestor::button[1] | xpath=ancestor::*[contains(@class,'btn')][1]").first();
-                                        if (parentBtn.count() > 0 && isVisibleQuick(parentBtn)) {
-                                            parentBtn.click();
-                                        }
-                                    } catch (Exception ignored2) {}
-                                }
-                                log.info("已通过二维码按钮切换到扫码登录状态");
-                            }
-                        }
-                    } catch (Exception e) {
-                        log.debug("猎聘登录页引导/二维码切换失败: {}", e.getMessage());
-                    }
                     return false;
                 }
             } catch (Exception ignored) {}
 
-            // 再检查已登录特征：用户信息容器或用户头像是否存在（无需强制可见）
+            // 检查已登录特征：用户信息容器或用户头像是否存在
             try {
                 if (liepinPage.locator("#header-quick-menu-user-info").count() > 0) {
                     log.debug("猎聘登录检测：存在用户信息容器，判定已登录");
@@ -795,17 +775,6 @@ public class PlaywrightManager {
                 }
             } catch (Exception ignored) {}
 
-            // 兜底：若不存在登录入口且也未找到明确已登录特征，按已登录处理（避免误判）
-            try {
-                boolean loginEntryExists = liepinPage.locator("#header-quick-menu-login, a[href*='login']").count() > 0;
-                if (!loginEntryExists) {
-                    log.info("猎聘登录检测：未发现登录入口，兜底判定为已登录");
-                    return true;
-                }
-            } catch (Exception ignored) {}
-
-            // 默认未登录
-            log.debug("猎聘登录检测：未匹配到明确特征，判定未登录");
             return false;
         } catch (Exception e) {
             log.debug("猎聘登录检测异常: {}", e.getMessage());
@@ -1271,15 +1240,19 @@ public class PlaywrightManager {
             log.debug("等待智联页面网络空闲失败: {}", e.getMessage());
         }
 
-        // 初始化登录状态并通知（如果有SSE连接会立即推送）
-        setLoginStatus("zhilian", checkIfZhilianLoggedIn());
+        // 初始化登录状态并通知（如果有SSE连接会立即推送）；未登录时仅首次引导到扫码页
+        boolean zhilianLoggedIn = checkIfZhilianLoggedIn();
+        if (!zhilianLoggedIn && !zhilianLoginGuided) {
+            zhilianLoginGuided = true;
+            prepareZhilianQrLoginPage(false);
+        }
+        setLoginStatus("zhilian", zhilianLoggedIn);
         // 设置登录状态监控
         setupZhilianLoginMonitoring(zhilianPage);
     }
 
     /**
-     * 检查智联招聘是否已登录
-     * 未登录时只在首次检测时引导用户到登录页
+     * 检查智联招聘是否已登录（纯只读检测，避免在登录页因缺少首页按钮而误判）
      */
     private boolean checkIfZhilianLoggedIn() {
         try {
@@ -1287,117 +1260,40 @@ public class PlaywrightManager {
                 return false;
             }
 
-            boolean isLoggedIn = false;
-            boolean loginButtonExists = false;
+            String url = null;
+            try {
+                url = zhilianPage.url();
+            } catch (Exception ignored) {}
+
+            // 处于统一登录域说明尚未完成登录
+            if (url != null && url.contains("passport.zhaopin.com")) {
+                return false;
+            }
 
             // 检查是否存在"登录/注册"按钮
             try {
                 Locator loginButton = zhilianPage.locator("a.home-header__c-no-login").first();
-                int count = loginButton.count();
-                if (count > 0) {
-                    loginButtonExists = true;
-                    // 尝试获取文本进一步确认
-                    try {
-                        String buttonText = loginButton.textContent();
-                        if (buttonText != null && buttonText.contains("登录")) {
-                            loginButtonExists = true;
-                        }
-                    } catch (Exception e) {
-                        log.debug("智联招聘：获取登录按钮文本失败: {}", e.getMessage());
-                    }
+                if (loginButton.count() > 0 && isVisibleQuick(loginButton)) {
+                    return false;
                 }
             } catch (Exception e) {
                 log.debug("智联招聘：检查登录按钮时异常: {}", e.getMessage());
             }
 
-            // 如果存在登录按钮，说明未登录
-            if (loginButtonExists) {
-                // 只在首次检测到未登录时执行引导操作
-                if (!zhilianLoginGuided) {
-                    log.info("检测到未登录智联招聘，重定向到登录页面");
-                    zhilianLoginGuided = true;
-
-                    // 重定向到登录页面
-                    String currentUrl = null;
-                    try {
-                        currentUrl = zhilianPage.url();
-                    } catch (Exception ignored) {
-                    }
-
-                    try {
-                        if (currentUrl == null || !currentUrl.contains("passport.zhaopin.com/login")) {
-                            boolean loginNavOk = false;
-                            try {
-                                zhilianPage.navigate(
-                                        "https://passport.zhaopin.com/login",
-                                        new Page.NavigateOptions()
-                                                .setTimeout(60000)
-                                                .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                                );
-                                loginNavOk = true;
-                            } catch (Exception navEx) {
-                                String urlAfter = null;
-                                try {
-                                    urlAfter = zhilianPage.url();
-                                } catch (Exception ignored2) {}
-
-                                if (urlAfter != null && urlAfter.contains("passport.zhaopin.com")) {
-                                    loginNavOk = true;
-                                    log.debug("智联招聘：登录页导航异常但已在登录域: {}", navEx.getMessage());
-                                } else {
-                                    log.warn("智联招聘：导航至登录页失败: {}", navEx.getMessage());
-                                }
-                            }
-
-                            if (loginNavOk) {
-                                try {
-                                    zhilianPage.waitForLoadState(LoadState.DOMCONTENTLOADED, new Page.WaitForLoadStateOptions().setTimeout(LOAD_STATE_TIMEOUT));
-                                } catch (Exception ignored) {}
-                                try {
-                                    zhilianPage.waitForSelector(
-                                            "div.zppp-panel-normal-bar__img, " +
-                                            "div.passport-login, #J_loginWrap, " +
-                                            "div[class*='qrcode'], img[src*='qrcode']",
-                                            new Page.WaitForSelectorOptions().setTimeout(30000)
-                                    );
-                                } catch (Exception e) {
-                                    log.debug("智联招聘：登录页关键元素等待失败: {}", e.getMessage());
-                                }
-                            }
-                        }
-
-                        // 点击二维码登录按钮
-                        Locator qrToggle = zhilianPage.locator("div.zppp-panel-normal-bar__img").first();
-                        if (qrToggle.count() > 0 && isVisibleQuick(qrToggle)) {
-                            qrToggle.click(new Locator.ClickOptions().setTimeout(DEFAULT_TIMEOUT));
-                            log.info("已切换到智联二维码登录页面，等待用户扫码...");
-                        } else {
-                            log.info("智联招聘登录页面已打开，等待用户扫码...");
-                        }
-                    } catch (Exception e) {
-//                        log.warn("智联招聘：打开二维码登录面板失败: {}", e.getMessage());
-                    }
-                }
-                return false;
+            // 检查明确已登录特征：i.zhaopin.com 个人域或用户信息元素
+            if (url != null && url.contains("i.zhaopin.com")) {
+                log.debug("智联招聘：URL包含i.zhaopin.com，判定为已登录");
+                return true;
             }
 
-            // 检查是否有已登录的特征
             try {
-                String url = zhilianPage.url();
-                if (url != null && url.contains("i.zhaopin.com")) {
-                    log.debug("智联招聘：URL包含i.zhaopin.com，判定为已登录");
-                    isLoggedIn = true;
+                Locator userInfo = zhilianPage.locator(".home-header__c-login, .user-info, .user-name, .username-text").first();
+                if (userInfo.count() > 0 && isVisibleQuick(userInfo)) {
+                    return true;
                 }
-            } catch (Exception ignore) {
-            }
+            } catch (Exception ignored) {}
 
-            // 如果没有登录按钮，也认为已登录
-            if (!loginButtonExists) {
-                log.debug("智联招聘：未检测到登录按钮，判定为已登录");
-                isLoggedIn = true;
-            }
-
-            return isLoggedIn;
+            return false;
         } catch (Exception e) {
             log.warn("智联招聘：检查登录状态异常: {}", e.getMessage());
             return false;
@@ -1917,42 +1813,104 @@ public class PlaywrightManager {
         return loginStatus.getOrDefault(platform, false);
     }
 
+    private static final List<String> BOSS_QR_SELECTORS = List.of(
+            ".qr-code-box img, .qr-img-box img, .ewm-box img, .scan-box img, .scan-login-wrapper img",
+            ".qr-code-box, .qr-img-box, .ewm-box, .scan-box, .scan-login-wrapper",
+            ".sign-form-wrapper, .login-register-content, .sign-form"
+    );
+
+    private static final List<String> LIEPIN_QR_SELECTORS = List.of(
+            ".qrcode-img img, .qr-code-box img, .login-qrcode img, img[src*='qrcode'], img[src*='qr'], .login-box canvas",
+            ".qrcode-img, .qr-code-box, .login-qrcode, .login-box, .login-panel, .login-container"
+    );
+
+    private static final List<String> JOB51_QR_SELECTORS = List.of(
+            ".qr-code img, .qrcode-img img, .ewm_box img, .ewm-box img, img[src*='qr'], img[src*='wx'], canvas",
+            ".qr-code, .qrcode-img, .ewm_box, .ewm-box, .login-box, .lr_con, .login_box, .el-dialog"
+    );
+
+    private static final List<String> ZHILIAN_QR_SELECTORS = List.of(
+            "div.zppp-panel-qrcode img, div[class*='qrcode'] img, img[src*='qrcode'], div.zppp-panel canvas",
+            "div.zppp-panel-qrcode, div[class*='qrcode'], div.zppp-panel, div.passport-login, #J_loginWrap"
+    );
+
+    private record PlatformQrSpec(
+            String displayName,
+            Page page,
+            BooleanSupplier loggedInCheck,
+            Consumer<Boolean> monitoringPauseSetter,
+            Consumer<Boolean> prepareQrView,
+            List<String> qrSelectors
+    ) {}
+
+    private PlatformQrSpec resolvePlatformQrSpec(String platform) {
+        return switch (platform) {
+            case "boss" -> new PlatformQrSpec(
+                    "Boss直聘", bossPage, this::checkIfLoggedIn,
+                    paused -> bossMonitoringPaused = paused,
+                    this::navigateBossToQrLoginPage, BOSS_QR_SELECTORS);
+            case "liepin" -> new PlatformQrSpec(
+                    "猎聘", liepinPage, this::checkIfLiepinLoggedIn,
+                    paused -> liepinMonitoringPaused = paused,
+                    this::prepareLiepinQrLoginPage, LIEPIN_QR_SELECTORS);
+            case "51job" -> new PlatformQrSpec(
+                    "51job", job51Page, this::checkIf51jobLoggedIn,
+                    paused -> job51MonitoringPaused = paused,
+                    this::prepare51jobQrLoginPage, JOB51_QR_SELECTORS);
+            case "zhilian" -> new PlatformQrSpec(
+                    "智联招聘", zhilianPage, this::checkIfZhilianLoggedIn,
+                    paused -> zhilianMonitoringPaused = paused,
+                    this::prepareZhilianQrLoginPage, ZHILIAN_QR_SELECTORS);
+            default -> throw new IllegalArgumentException("不支持的平台: " + platform);
+        };
+    }
+
     /**
      * 准备 Boss 扫码登录页并截取二维码图片（Base64 PNG）供前端网页端展示。
      *
      * @param forceRefresh 是否强制重新导航刷新登录页
      */
     public Map<String, Object> getBossLoginQrCode(boolean forceRefresh) {
+        return getPlatformLoginQrCode("boss", forceRefresh);
+    }
+
+    /**
+     * 统一入口：准备指定平台的扫码登录页并截取二维码图片（Base64 PNG）供前端网页端展示。
+     *
+     * @param platform     平台标识（boss/liepin/51job/zhilian）
+     * @param forceRefresh 是否强制重新加载或刷新二维码
+     */
+    public Map<String, Object> getPlatformLoginQrCode(String platform, boolean forceRefresh) {
         ensureReady();
         return callOnPlaywright(() -> {
+            PlatformQrSpec spec = resolvePlatformQrSpec(platform);
             Map<String, Object> result = new HashMap<>();
-            if (bossPage == null) {
+            if (spec.page() == null) {
                 result.put("success", false);
                 result.put("loggedIn", false);
-                result.put("message", "Boss页面未初始化");
+                result.put("message", spec.displayName() + "页面未初始化");
                 return result;
             }
 
-            if (checkIfLoggedIn()) {
-                setLoginStatus("boss", true);
+            if (spec.loggedInCheck().getAsBoolean()) {
+                setLoginStatus(platform, true);
                 result.put("success", true);
                 result.put("loggedIn", true);
-                result.put("message", "Boss直聘已登录");
+                result.put("message", spec.displayName() + "已登录");
                 return result;
             }
 
-            boolean wasPaused = bossMonitoringPaused;
-            bossMonitoringPaused = true;
+            spec.monitoringPauseSetter().accept(true);
             try {
-                navigateBossToQrLoginPage(forceRefresh);
-                byte[] screenshot = captureBossQrCodeScreenshot();
+                spec.prepareQrView().accept(forceRefresh);
+                byte[] screenshot = captureQrCodeScreenshot(spec.page(), spec.qrSelectors());
                 result.put("success", true);
                 result.put("loggedIn", false);
                 result.put("imageBase64", "data:image/png;base64," + Base64.getEncoder().encodeToString(screenshot));
-                result.put("pageUrl", bossPage.url());
+                result.put("pageUrl", spec.page().url());
                 return result;
             } finally {
-                bossMonitoringPaused = wasPaused;
+                spec.monitoringPauseSetter().accept(false);
             }
         });
     }
@@ -1964,44 +1922,213 @@ public class PlaywrightManager {
         if (bossPage == null) {
             return;
         }
-        String currentUrl = null;
-        try {
-            currentUrl = bossPage.url();
-        } catch (Exception ignored) {}
-
+        String currentUrl = safePageUrl(bossPage);
         boolean onLoginPage = currentUrl != null && currentUrl.contains("/web/user/");
         if (!onLoginPage) {
             bossPage.navigate(BOSS_URL + "/web/user/?ka=header-login",
                     new Page.NavigateOptions().setTimeout(30000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
-            try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+            sleepQuietly(1000);
         } else if (forceRefresh) {
-            // 已在登录页时，若存在过期“点击刷新”按钮则直接点击；否则重新加载登录页获取新二维码
-            if (!clickBossQrRefreshIfVisible()) {
+            if (!clickRefreshButtonIfVisible(bossPage, "Boss", List.of("点击刷新"))) {
                 bossPage.navigate(BOSS_URL + "/web/user/?ka=header-login",
                         new Page.NavigateOptions().setTimeout(30000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
-                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                sleepQuietly(1000);
             }
         }
 
         switchBossToQrLoginIfNeeded();
-        // 轮询截图期间若二维码已过期，自动点击“点击刷新”重新生成，避免一直显示过期提示
-        clickBossQrRefreshIfVisible();
+        clickRefreshButtonIfVisible(bossPage, "Boss", List.of("点击刷新"));
     }
 
     /**
-     * 若 Boss 二维码已过期（显示“点击刷新”按钮），自动点击刷新并等待新二维码加载。
+     * 引导猎聘页面进入登录页并切换到二维码扫码模式（必须在 Playwright 线程内执行）。
      */
-    private boolean clickBossQrRefreshIfVisible() {
-        try {
-            Locator refreshBtn = bossPage.getByText("点击刷新").first();
-            if (isVisibleQuick(refreshBtn)) {
-                refreshBtn.click();
-                log.info("检测到Boss登录二维码已过期，已自动点击刷新");
-                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-                return true;
+    private void prepareLiepinQrLoginPage(boolean forceRefresh) {
+        if (liepinPage == null) {
+            return;
+        }
+        String currentUrl = safePageUrl(liepinPage);
+        boolean onLoginPage = currentUrl != null && currentUrl.contains("/login");
+        if (!onLoginPage || forceRefresh) {
+            if (!onLoginPage || !clickRefreshButtonIfVisible(liepinPage, "猎聘", List.of("点击刷新", "重新获取", "刷新"))) {
+                liepinPage.navigate("https://www.liepin.com/login",
+                        new Page.NavigateOptions().setTimeout(30000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
+                sleepQuietly(1000);
             }
+        }
+
+        // 若尚未展示二维码图，尝试点击切换到二维码登录
+        if (!isAnyVisible(liepinPage, List.of(".qrcode-img img", ".qr-code-box img", "img[src*='qrcode']"))) {
+            try {
+                Locator qrSwitch = liepinPage.locator(".switch-type-mask-img-box").first();
+                if (isVisibleQuick(qrSwitch)) {
+                    qrSwitch.click();
+                    log.info("已切换到猎聘二维码登录页面，等待用户扫码...");
+                    sleepQuietly(1000);
+                } else {
+                    Locator qrImg = liepinPage.locator("img[src*='qrcode-btn']").first();
+                    if (qrImg.count() > 0 && isVisibleQuick(qrImg)) {
+                        try {
+                            qrImg.click();
+                        } catch (Exception ignored) {
+                            Locator parentBtn = qrImg.locator("xpath=ancestor::button[1] | xpath=ancestor::*[contains(@class,'btn')][1]").first();
+                            if (parentBtn.count() > 0 && isVisibleQuick(parentBtn)) {
+                                parentBtn.click();
+                            }
+                        }
+                        log.info("已通过二维码按钮切换到猎聘扫码登录状态");
+                        sleepQuietly(1000);
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("猎聘切换二维码登录失败: {}", e.getMessage());
+            }
+        }
+        clickRefreshButtonIfVisible(liepinPage, "猎聘", List.of("点击刷新", "重新获取", "刷新"));
+    }
+
+    /**
+     * 引导 51job 页面打开登录弹窗/页面并切换到二维码扫码视图（必须在 Playwright 线程内执行）。
+     */
+    private void prepare51jobQrLoginPage(boolean forceRefresh) {
+        if (job51Page == null) {
+            return;
+        }
+        String currentUrl = safePageUrl(job51Page);
+        boolean hasLoginView = (currentUrl != null && currentUrl.contains("login.51job.com"))
+                || isAnyVisible(job51Page, List.of(".qr-code img", ".qrcode-img img", ".ewm_box", ".login-box", ".lr_con"));
+
+        if (!hasLoginView || forceRefresh) {
+            if (!hasLoginView || !clickRefreshButtonIfVisible(job51Page, "51job", List.of("点击刷新", "重新获取", "刷新"))) {
+                job51Page.navigate(JOB51_URL,
+                        new Page.NavigateOptions().setTimeout(30000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
+                sleepQuietly(1000);
+                try {
+                    Locator loginEntry = job51Page.locator("span.login.loginBtnClick").first();
+                    if (isVisibleQuick(loginEntry)) {
+                        loginEntry.click(new Locator.ClickOptions().setTimeout(15000));
+                        sleepQuietly(1000);
+                    } else {
+                        Locator altEntry = job51Page.locator("text=/登录\\/注册|登录|注册/").first();
+                        if (isVisibleQuick(altEntry)) {
+                            altEntry.click(new Locator.ClickOptions().setTimeout(15000));
+                            sleepQuietly(1000);
+                        }
+                    }
+                } catch (Exception e) {
+                    log.debug("51job 打开登录弹窗失败: {}", e.getMessage());
+                }
+            }
+        }
+
+        // 若页面上有扫码/微信登录切换入口且尚未展示二维码，尝试点击切换
+        if (!isAnyVisible(job51Page, List.of(".qr-code img", ".qrcode-img img", ".ewm_box img", "img[src*='qr']"))) {
+            for (String switchSelector : List.of(".ewm_login", ".qrcode-switch", "text=扫码登录", "text=微信登录")) {
+                try {
+                    Locator sw = job51Page.locator(switchSelector).first();
+                    if (isVisibleQuick(sw)) {
+                        sw.click();
+                        sleepQuietly(1000);
+                        break;
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+        clickRefreshButtonIfVisible(job51Page, "51job", List.of("点击刷新", "重新获取", "刷新"));
+    }
+
+    /**
+     * 引导智联招聘页面进入登录页并切换到二维码扫码模式（必须在 Playwright 线程内执行）。
+     */
+    private void prepareZhilianQrLoginPage(boolean forceRefresh) {
+        if (zhilianPage == null) {
+            return;
+        }
+        String currentUrl = safePageUrl(zhilianPage);
+        boolean onLoginPage = currentUrl != null && currentUrl.contains("passport.zhaopin.com");
+        if (!onLoginPage || forceRefresh) {
+            if (!onLoginPage || !clickRefreshButtonIfVisible(zhilianPage, "智联招聘", List.of("点击刷新", "重新获取", "刷新"))) {
+                try {
+                    zhilianPage.navigate("https://passport.zhaopin.com/login",
+                            new Page.NavigateOptions().setTimeout(60000).setWaitUntil(WaitUntilState.DOMCONTENTLOADED));
+                } catch (Exception navEx) {
+                    String after = safePageUrl(zhilianPage);
+                    if (after == null || !after.contains("passport.zhaopin.com")) {
+                        log.warn("智联招聘：导航至登录页失败: {}", navEx.getMessage());
+                    }
+                }
+                sleepQuietly(1000);
+                try {
+                    zhilianPage.waitForSelector(
+                            "div.zppp-panel-normal-bar__img, div.passport-login, #J_loginWrap, div[class*='qrcode'], img[src*='qrcode']",
+                            new Page.WaitForSelectorOptions().setTimeout(15000));
+                } catch (Exception ignored) {}
+            }
+        }
+
+        // 仅当尚未展示二维码图片时点击切换入口
+        if (!isAnyVisible(zhilianPage, List.of("div.zppp-panel-qrcode img", "div[class*='qrcode'] img", "img[src*='qrcode']"))) {
+            try {
+                Locator qrToggle = zhilianPage.locator("div.zppp-panel-normal-bar__img").first();
+                if (isVisibleQuick(qrToggle)) {
+                    qrToggle.click(new Locator.ClickOptions().setTimeout(DEFAULT_TIMEOUT));
+                    log.info("已切换到智联二维码登录页面，等待用户扫码...");
+                    sleepQuietly(1000);
+                }
+            } catch (Exception e) {
+                log.debug("智联招聘切换二维码失败: {}", e.getMessage());
+            }
+        }
+        clickRefreshButtonIfVisible(zhilianPage, "智联招聘", List.of("点击刷新", "重新获取", "刷新"));
+    }
+
+    private String safePageUrl(Page page) {
+        try {
+            return page.url();
         } catch (Exception e) {
-            log.debug("点击Boss二维码刷新按钮失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private boolean isAnyVisible(Page page, List<String> selectors) {
+        for (String selector : selectors) {
+            try {
+                Locator loc = page.locator(selector).first();
+                if (isVisibleQuick(loc)) {
+                    var box = loc.boundingBox();
+                    if (box != null && box.width >= 60 && box.height >= 60) {
+                        return true;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return false;
+    }
+
+    /**
+     * 若登录二维码已过期（显示刷新按钮），自动点击刷新并等待新二维码加载。
+     */
+    private boolean clickRefreshButtonIfVisible(Page page, String platformLabel, List<String> buttonTexts) {
+        for (String text : buttonTexts) {
+            try {
+                Locator refreshBtn = page.getByText(text).first();
+                if (isVisibleQuick(refreshBtn)) {
+                    refreshBtn.click();
+                    log.info("检测到{}登录二维码已过期，已自动点击刷新（{}）", platformLabel, text);
+                    sleepQuietly(1000);
+                    return true;
+                }
+            } catch (Exception e) {
+                log.debug("点击{}二维码刷新按钮失败({}): {}", platformLabel, text, e.getMessage());
+            }
         }
         return false;
     }
@@ -2011,7 +2138,6 @@ public class PlaywrightManager {
      */
     private void switchBossToQrLoginIfNeeded() {
         try {
-            // 若二维码区域已经在页面上，直接跳过切换，避免重复点击提示文案
             Locator qrContainer = bossPage.locator(".qr-code-box, .qr-img-box, .ewm-box, .scan-box, .scan-login-wrapper").first();
             if (isVisibleQuick(qrContainer)) {
                 return;
@@ -2020,21 +2146,21 @@ public class PlaywrightManager {
             Locator qrSwitch = bossPage.locator(".btn-sign-switch.ewm-switch").first();
             if (isVisibleQuick(qrSwitch)) {
                 qrSwitch.click();
-                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                sleepQuietly(1000);
                 return;
             }
             Locator tip = bossPage.getByText("APP扫码登录").first();
             if (isVisibleQuick(tip)) {
                 tip.click();
                 log.info("已点击包含文本的二维码登录切换提示（APP扫码登录）");
-                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                sleepQuietly(1000);
                 return;
             }
             Locator legacy = bossPage.locator("li.sign-switch-tip").first();
             if (isVisibleQuick(legacy)) {
                 legacy.click();
                 log.info("已通过旧版选择器切换二维码登录（li.sign-switch-tip）");
-                try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
+                sleepQuietly(1000);
             }
         } catch (Exception e) {
             log.debug("切换二维码登录失败: {}", e.getMessage());
@@ -2042,20 +2168,14 @@ public class PlaywrightManager {
     }
 
     /**
-     * 等待并截取 Boss 登录二维码区域，若未匹配到特定容器则退回到登录框或页面截图。
+     * 等待并截取指定平台登录二维码区域，若未匹配到特定容器则退回到登录框或视口截图。
      */
-    private byte[] captureBossQrCodeScreenshot() {
-        List<String> selectors = List.of(
-                ".qr-code-box img, .qr-img-box img, .ewm-box img, .scan-box img, .scan-login-wrapper img",
-                ".qr-code-box, .qr-img-box, .ewm-box, .scan-box, .scan-login-wrapper",
-                ".sign-form-wrapper, .login-register-content, .sign-form"
-        );
-
+    private byte[] captureQrCodeScreenshot(Page page, List<String> selectors) {
         long deadline = System.currentTimeMillis() + 3500;
         while (System.currentTimeMillis() < deadline) {
             for (String selector : selectors) {
                 try {
-                    Locator target = bossPage.locator(selector).first();
+                    Locator target = page.locator(selector).first();
                     if (isVisibleQuick(target)) {
                         var box = target.boundingBox();
                         if (box != null && box.width >= 80 && box.height >= 80) {
@@ -2064,13 +2184,10 @@ public class PlaywrightManager {
                     }
                 } catch (Exception ignored) {}
             }
-            try { Thread.sleep(300); } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                break;
-            }
+            sleepQuietly(300);
         }
 
-        return bossPage.screenshot(new Page.ScreenshotOptions().setFullPage(false));
+        return page.screenshot(new Page.ScreenshotOptions().setFullPage(false));
     }
 
     /**
@@ -2080,6 +2197,9 @@ public class PlaywrightManager {
      * @param isLoggedIn 是否已登录
      */
     public void setLoginStatus(String platform, boolean isLoggedIn) {
+        if ("zhilian".equals(platform) && !isLoggedIn) {
+            zhilianLoginGuided = false;
+        }
         Boolean previousStatus = loginStatus.get(platform);
 
         // 只有状态真正发生变化时才更新和通知

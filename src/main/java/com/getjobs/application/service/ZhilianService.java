@@ -48,8 +48,12 @@ public class ZhilianService {
             config.setKeywords(new ArrayList<>());
             config.setCityCode("0");
             config.setSalary("0");
+            config.setDebugger(true);
             return config;
         }
+
+        // 调试模式未设置时默认开启（仅扫描不投递）
+        config.setDebugger(entity.getDebugger() == null || entity.getDebugger() == 1);
 
         // 关键词解析：支持逗号或括号列表
         config.setKeywords(parseListString(entity.getKeywords()));
@@ -127,6 +131,7 @@ public class ZhilianService {
             toInsert.setKeywords(incoming.getKeywords());
             toInsert.setCityCode(incoming.getCityCode());
             toInsert.setSalary(incoming.getSalary());
+            toInsert.setDebugger(incoming.getDebugger() != null ? incoming.getDebugger() : 1);
             toInsert.setCreatedAt(now);
             toInsert.setUpdatedAt(now);
             zhilianConfigMapper.insert(toInsert);
@@ -137,6 +142,7 @@ public class ZhilianService {
             if (incoming.getKeywords() != null) toUpdate.setKeywords(incoming.getKeywords());
             if (incoming.getCityCode() != null) toUpdate.setCityCode(incoming.getCityCode());
             if (incoming.getSalary() != null) toUpdate.setSalary(incoming.getSalary());
+            if (incoming.getDebugger() != null) toUpdate.setDebugger(incoming.getDebugger());
             toUpdate.setCreatedAt(first.getCreatedAt());
             toUpdate.setUpdatedAt(now);
             zhilianConfigMapper.updateById(toUpdate);
@@ -202,6 +208,7 @@ public class ZhilianService {
         } catch (Exception e) {
             log.warn("创建 zhilian_data 表失败: {}", e.getMessage());
         }
+        ConfigSchemaSupport.ensureDebuggerColumn(dataSource, "zhilian_config");
     }
 
     public boolean existsByJobId(String jobId) {

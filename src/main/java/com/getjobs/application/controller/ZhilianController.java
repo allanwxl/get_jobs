@@ -114,6 +114,24 @@ public class ZhilianController {
     }
 
     /**
+     * 获取智联招聘登录二维码截图（供管理页与局域网设备直接扫码）
+     */
+    @GetMapping("/qrcode")
+    public ResponseEntity<Map<String, Object>> getZhilianQrCode(
+            @RequestParam(defaultValue = "false") boolean refresh) {
+        try {
+            return ResponseEntity.ok(playwrightManager.getPlatformLoginQrCode("zhilian", refresh));
+        } catch (Exception e) {
+            log.error("获取智联招聘登录二维码失败", e);
+            Map<String, Object> response = new HashMap<>();
+            response.put("success", false);
+            response.put("loggedIn", false);
+            response.put("message", "获取二维码失败: " + e.getMessage());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+
+    /**
      * 触发智联招聘登录：在未登录时点击二维码入口，等待扫码
      */
     @PostMapping("/login")

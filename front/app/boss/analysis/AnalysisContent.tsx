@@ -8,6 +8,7 @@ import { Select } from "@/components/ui/select"
 import { Label } from "@/components/ui/label"
 import PageHeader from "@/app/components/PageHeader"
 import { BiRefresh, BiDownload, BiBarChart, BiLineChart, BiPieChart, BiBriefcase, BiTrash } from "react-icons/bi"
+import { downloadCsv } from "@/lib/csv"
 
 type NameValue = { name: string; value: number }
 type BucketValue = { bucket: string; value: number }
@@ -467,12 +468,21 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         "公司名称",
         "岗位名称",
         "薪资",
-        "工作地点",
+        "地点",
         "经验",
         "学历",
         "HR",
+        "HR职位",
+        "HR活跃",
         "投递状态",
+        "招聘状态",
         "链接",
+        "公司地址",
+        "行业",
+        "公司规模",
+        "融资阶段",
+        "公司介绍",
+        "岗位描述",
         "创建时间",
       ]
       const rows = all.map((it) => [
@@ -483,20 +493,20 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         it.experience || "",
         it.degree || "",
         it.hrName || "",
+        it.hrPosition || "",
+        it.hrActiveStatus || "",
         it.deliveryStatus || "",
+        it.recruitmentStatus || "",
         it.jobUrl || "",
+        it.companyAddress || "",
+        it.industry || "",
+        it.companyScale || "",
+        it.financingStage || "",
+        it.introduce || "",
+        it.jobDescription || "",
         it.createdAt || "",
       ])
-      const csv = [header, ...rows]
-        .map((r) => r.map((v) => (String(v).includes(",") ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(","))
-        .join("\n")
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url
-      a.download = `boss_jobs_${new Date().toISOString().slice(0, 10)}.csv`
-      a.click()
-      URL.revokeObjectURL(url)
+      downloadCsv(`boss_jobs_${new Date().toISOString().slice(0, 10)}.csv`, header, rows)
     } catch (e) {
       console.error("export CSV failed", e)
       alert("导出失败，请稍后重试")
@@ -783,28 +793,28 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto rounded-xl border border-stroke/30 dark:border-strokedark/30 shadow-lg">
-            <table className="w-full table-fixed min-w-[1200px] bg-white dark:bg-blacksection">
+            <table className="w-full min-w-[2368px] table-fixed border-separate border-spacing-0 bg-white dark:bg-blacksection">
               <thead>
-                <tr className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/30 dark:to-indigo-950/30 border-b-2 border-blue-200 dark:border-blue-800">
-                  <th className="w-40 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">公司名称</th>
-                  <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">岗位名称</th>
-                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">薪资</th>
-                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">地点</th>
-                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">经验</th>
-                  <th className="w-20 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">学历</th>
-                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">HR</th>
-                  <th className="w-32 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">HR职位</th>
-                  <th className="w-32 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">HR活跃</th>
-                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">投递状态</th>
-                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">招聘状态</th>
-                  <th className="w-16 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">链接</th>
-                  <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">公司地址</th>
-                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">行业</th>
-                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">公司规模</th>
-                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">融资阶段</th>
-                  <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">公司介绍</th>
-                  <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700">岗位描述</th>
-                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200">创建时间</th>
+                <tr className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/30 dark:to-indigo-950/30">
+                  <th className="w-[160px] sticky left-0 z-20 bg-[#eef4ff] dark:bg-[#19223c] px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">公司名称</th>
+                  <th className="w-[192px] sticky left-[160px] z-20 bg-[#eef4ff] dark:bg-[#19223c] px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">岗位名称</th>
+                  <th className="w-[96px] sticky left-[352px] z-20 bg-[#eef4ff] dark:bg-[#19223c] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] dark:shadow-[2px_0_8px_-2px_rgba(0,0,0,0.5)] px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">薪资</th>
+                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">地点</th>
+                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">经验</th>
+                  <th className="w-20 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">学历</th>
+                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">HR</th>
+                  <th className="w-32 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">HR职位</th>
+                  <th className="w-32 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">HR活跃</th>
+                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">投递状态</th>
+                  <th className="w-24 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">招聘状态</th>
+                  <th className="w-16 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">链接</th>
+                  <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">公司地址</th>
+                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">行业</th>
+                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">公司规模</th>
+                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">融资阶段</th>
+                  <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">公司介绍</th>
+                  <th className="w-48 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800 border-r border-gray-200 dark:border-gray-700">岗位描述</th>
+                  <th className="w-28 px-4 py-3.5 text-left text-sm font-semibold text-gray-700 dark:text-gray-200 border-b-2 border-blue-200 dark:border-blue-800">创建时间</th>
                 </tr>
               </thead>
               <tbody>
@@ -818,92 +828,98 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
                     </td>
                   </tr>
                 ) : (
-                  items.map((it, idx) => (
+                  items.map((it, idx) => {
+                    const rowBgClass = idx % 2 === 0
+                      ? 'bg-white dark:bg-blacksection group-hover:bg-[#f2f7ff] dark:group-hover:bg-[#212b46]'
+                      : 'bg-[#f8fafc] dark:bg-[#171b2e] group-hover:bg-[#f2f7ff] dark:group-hover:bg-[#212b46]'
+                    const cellBorderClass = 'border-b border-gray-200 dark:border-gray-700 group-last:border-b-0'
+                    return (
                     <tr
                       key={it.id}
-                      className={`group transition-colors border-b border-gray-200 dark:border-gray-700 last:border-b-0 ${
+                      className={`group transition-colors ${
                         idx % 2 === 0
                           ? 'bg-white dark:bg-blacksection hover:bg-blue-50/50 dark:hover:bg-blue-950/20'
                           : 'bg-gray-50/50 dark:bg-gray-900/20 hover:bg-blue-50/50 dark:hover:bg-blue-950/20'
                       }`}
                     >
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`sticky left-0 z-10 px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 transition-colors ${cellBorderClass} ${rowBgClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.companyName || '-'} onClick={() => openTextDialog("公司名称", it.companyName)}>{it.companyName || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`sticky left-[160px] z-10 px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 transition-colors ${cellBorderClass} ${rowBgClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.jobName || '-'} onClick={() => openTextDialog("岗位名称", it.jobName)}>{it.jobName || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`sticky left-[352px] z-10 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] dark:shadow-[2px_0_8px_-2px_rgba(0,0,0,0.5)] px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 transition-colors ${cellBorderClass} ${rowBgClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.salary || '-'} onClick={() => openTextDialog("薪资", it.salary)}>{it.salary || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.location || '-'} onClick={() => openTextDialog("地点", it.location)}>{it.location || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.experience || '-'} onClick={() => openTextDialog("经验", it.experience)}>{it.experience || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.degree || '-'} onClick={() => openTextDialog("学历", it.degree)}>{it.degree || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.hrName || '-'} onClick={() => openTextDialog("HR", it.hrName)}>{it.hrName || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.hrPosition || '-'} onClick={() => openTextDialog("HR职位", it.hrPosition)}>{it.hrPosition || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <button className={badgeClass("hr", it.hrActiveStatus)} title={it.hrActiveStatus} onClick={() => openTextDialog("HR活跃", it.hrActiveStatus)}>{it.hrActiveStatus || "-"}</button>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <button className={badgeClass("delivery", it.deliveryStatus)} title={it.deliveryStatus} onClick={() => openTextDialog("投递状态", it.deliveryStatus)}>{it.deliveryStatus || "-"}</button>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <button className={badgeClass("recruitment", it.recruitmentStatus)} title={it.recruitmentStatus} onClick={() => openTextDialog("招聘状态", it.recruitmentStatus)}>{it.recruitmentStatus || "-"}</button>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         {it.jobUrl ? (
                           <a href={it.jobUrl} className="text-primary underline hover:text-primary/80 transition-colors" target="_blank" rel="noreferrer">链接</a>
                         ) : (
                           "-"
                         )}
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.companyAddress || '-'} onClick={() => openTextDialog("公司地址", it.companyAddress)}>{it.companyAddress || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.industry || '-'} onClick={() => openTextDialog("行业", it.industry)}>{it.industry || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.companyScale || '-'} onClick={() => openTextDialog("公司规模", it.companyScale)}>{it.companyScale || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.financingStage || '-'} onClick={() => openTextDialog("融资阶段", it.financingStage)}>{it.financingStage || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.introduce || '-'} onClick={() => openTextDialog("公司介绍", it.introduce)}>{it.introduce || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700">
+                      <td className={`px-4 py-3 text-sm leading-6 align-top border-r border-gray-200 dark:border-gray-700 ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={it.jobDescription || '-'} onClick={() => openTextDialog("岗位描述", it.jobDescription)}>{it.jobDescription || '-'}</div>
                       </td>
-                      <td className="px-4 py-3 text-sm leading-6 whitespace-nowrap align-top">
+                      <td className={`px-4 py-3 text-sm leading-6 whitespace-nowrap align-top ${cellBorderClass}`}>
                         <div className="truncate cursor-pointer hover:text-primary transition-colors" title={formatDateOnly(it.createdAt) || '-'} onClick={() => openTextDialog("创建时间", formatDateOnly(it.createdAt))}>{formatDateOnly(it.createdAt) || '-'}</div>
                       </td>
                     </tr>
-                  ))
+                  )})
                 )}
               </tbody>
             </table>
           </div>
 
-          <div className="mt-4 flex items-center gap-3">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <Button variant="outline" onClick={() => loadList(Math.max(1, page - 1), size)} disabled={loadingList || page <= 1}>上一页</Button>
-            <div className="text-sm">第 {page} 页 / 共 {Math.max(1, Math.ceil(total / size))} 页</div>
+            <div className="text-sm whitespace-nowrap">第 {page} 页 / 共 {Math.max(1, Math.ceil(total / size))} 页</div>
             <Button variant="outline" onClick={() => loadList(page + 1, size)} disabled={loadingList || page >= Math.ceil(total / size)}>下一页</Button>
             {/* 自定义页码与每页条数 */}
-            <div className="flex items-center gap-2 ml-4">
-              <Label className="text-sm">页码</Label>
+            <div className="flex flex-wrap items-center gap-2 sm:ml-4">
+              <Label className="text-sm whitespace-nowrap">页码</Label>
               <Input
                 type="number"
+                min={1}
                 value={inputPage}
                 onChange={(e) => setInputPage(e.target.value)}
                 onKeyDown={(e) => {
@@ -912,26 +928,27 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
                     loadList(toPage, size)
                   }
                 }}
-                className="h-8 w-20"
+                className="h-9 w-20 px-3 py-1 text-center border-gray-300 dark:border-white/25 bg-white/80 dark:bg-white/5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               />
-              <Label className="text-sm">每页</Label>
+              <Label className="text-sm whitespace-nowrap">每页</Label>
               <Select
                 value={String(inputSize)}
+                placement="top"
                 onChange={(e) => {
                   const v = Number(e.target.value)
                   setInputSize(v)
                   loadList(1, Math.max(1, v))
                 }}
-                className="h-8 w-28"
+                className="h-9 w-28 pl-3.5 pr-8 py-1 border-gray-300 dark:border-white/25 bg-white/80 dark:bg-white/5"
               >
                 <option value="20">20</option>
                 <option value="50">50</option>
                 <option value="100">100</option>
                 <option value="200">200</option>
               </Select>
-              <span className="text-sm text-muted-foreground">条</span>
+              <span className="text-sm text-muted-foreground whitespace-nowrap">条</span>
             </div>
-            <div className="ml-auto text-sm text-muted-foreground">共 {total} 条</div>
+            <div className="ml-auto text-sm text-muted-foreground whitespace-nowrap">共 {total} 条</div>
           </div>
       </CardContent>
       </Card>

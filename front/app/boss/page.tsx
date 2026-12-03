@@ -6,7 +6,9 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import Image from 'next/image'
 import { createSSEWithBackoff } from '@/lib/sse'
 import { createPortal } from 'react-dom'
-import { BiBriefcase, BiSave, BiSearch, BiMap, BiMoney, BiBuilding, BiTime, BiBarChart, BiTrash, BiPlus, BiPlay, BiStop, BiLogOut, BiImage, BiUpload, BiZoomIn, BiX, BiQrScan, BiRefresh } from 'react-icons/bi'
+import { BiBriefcase, BiSave, BiSearch, BiMap, BiMoney, BiBuilding, BiTime, BiBarChart, BiTrash, BiPlus, BiPlay, BiStop, BiLogOut, BiImage, BiUpload, BiZoomIn, BiX, BiQrScan } from 'react-icons/bi'
+import { AlertTriangle } from 'lucide-react'
+import PlatformQrLoginModal from '@/app/components/PlatformQrLoginModal'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -75,6 +77,32 @@ interface ResumeImageInfo {
   previewUrl?: string
 }
 
+type BossTaskStatus = 'idle' | 'running' | 'paused'
+
+interface BossStatusPayload {
+  isRunning?: boolean
+  isPaused?: boolean
+  taskStatus?: BossTaskStatus
+  pauseMessage?: string
+  checkpoint?: {
+    cityCode?: string
+    keyword?: string
+    jobIndex?: number
+    totalJobs?: number
+    deliveredCount?: number
+  } | null
+}
+
+interface BossPauseInfo {
+  message: string
+  cityCode?: string
+  keyword?: string
+  jobIndex?: number
+  totalJobs?: number
+  deliveredCount?: number
+  error?: string | null
+}
+
 export default function BossPage() {
   const [config, setConfig] = useState<BossConfig>({
     keywords: '',
@@ -115,7 +143,10 @@ export default function BossPage() {
   const [blacklistType, setBlacklistType] = useState('company') // 默认为公司
   const [loading, setLoading] = useState(true)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
-  const [isDelivering, setIsDelivering] = useState(false)
+  const [taskStatus, setTaskStatus] = useState<BossTaskStatus>('idle')
+  const [pauseInfo, setPauseInfo] = useState<BossPauseInfo | null>(null)
+  const [progressMessage, setProgressMessage] = useState<string | null>(null)
+  const [resumingDelivery, setResumingDelivery] = useState(false)
   const [checkingLogin, setCheckingLogin] = useState(true)
   const [showLogoutDialog, setShowLogoutDialog] = useState(false)
   const [showSaveDialog, setShowSaveDialog] = useState(false)
@@ -130,57 +161,10 @@ export default function BossPage() {
   const [showResumePreview, setShowResumePreview] = useState(false)
   const resumeImageInputRef = useRef<HTMLInputElement>(null)
   const [showQrModal, setShowQrModal] = useState(false)
-  const [qrLoading, setQrLoading] = useState(false)
-  const [qrImage, setQrImage] = useState<string | null>(null)
-  const [qrError, setQrError] = useState<string | null>(null)
-  const qrFetchingRef = useRef(false)
-
-  const fetchBossQrCode = useCallback(async (refresh = false) => {
-    if (qrFetchingRef.current) return
-    qrFetchingRef.current = true
-    try {
-      setQrLoading(true)
-      setQrError(null)
-      const response = await fetch(`${API_BASE}/api/boss/qrcode?refresh=${refresh}`)
-      const data = await response.json()
-      if (data.loggedIn) {
-        setIsLoggedIn(true)
-        setCheckingLogin(false)
-        setShowQrModal(false)
-        return
-      }
-      if (data.success && data.imageBase64) {
-        setQrImage(data.imageBase64)
-      } else {
-        setQrError(data.message || '未能获取到 Boss 登录二维码')
-      }
-    } catch (error) {
-      console.error('Failed to fetch Boss QR code:', error)
-      setQrError(`无法连接后端服务（${API_BASE}），请确认服务已启动`)
-    } finally {
-      qrFetchingRef.current = false
-      setQrLoading(false)
-    }
-  }, [])
 
   const handleOpenQrLogin = useCallback(() => {
     setShowQrModal(true)
-    fetchBossQrCode(true)
-  }, [fetchBossQrCode])
-
-  useEffect(() => {
-    if (isLoggedIn && showQrModal) {
-      setShowQrModal(false)
-    }
-  }, [isLoggedIn, showQrModal])
-
-  useEffect(() => {
-    if (!showQrModal || isLoggedIn) return
-    const timer = window.setInterval(() => {
-      fetchBossQrCode(false)
-    }, 4000)
-    return () => window.clearInterval(timer)
-  }, [showQrModal, isLoggedIn, fetchBossQrCode])
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -203,8 +187,46 @@ export default function BossPage() {
     }
   }, [showResumePreview])
 
+  const applyBossStatus = useCallback((status?: BossStatusPayload | null) => {
+    if (!status) return
+    const resolved: BossTaskStatus =
+      status.taskStatus ?? (status.isRunning ? 'running' : status.isPaused ? 'paused' : 'idle')
+    setTaskStatus(resolved)
+    if (resolved === 'paused') {
+      setPauseInfo({
+        message:
+          status.pauseMessage ||
+          '检测到 Boss 直聘滑块验证，已暂停爬取进程。请在 Chrome 浏览器中手动完成验证后点击“继续投递”。',
+        cityCode: status.checkpoint?.cityCode,
+        keyword: status.checkpoint?.keyword,
+        jobIndex: status.checkpoint?.jobIndex,
+        totalJobs: status.checkpoint?.totalJobs,
+        deliveredCount: status.checkpoint?.deliveredCount,
+        error: null,
+      })
+      setProgressMessage(null)
+    } else {
+      setPauseInfo(null)
+      if (resolved === 'idle') {
+        setProgressMessage(null)
+      }
+    }
+  }, [])
+
+  const syncBossStatus = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/boss/status`)
+      if (!response.ok) return
+      const status: BossStatusPayload = await response.json()
+      applyBossStatus(status)
+    } catch (error) {
+      console.warn('获取Boss任务状态失败:', error)
+    }
+  }, [applyBossStatus])
+
   useEffect(() => {
     fetchAllData()
+    syncBossStatus()
 
     // 确保在客户端环境且 EventSource 可用
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
@@ -213,7 +235,7 @@ export default function BossPage() {
       return
     }
 
-    const client = createSSEWithBackoff(`${API_BASE}/api/jobs/login-status/stream`, {
+    const loginClient = createSSEWithBackoff(`${API_BASE}/api/jobs/login-status/stream`, {
       onOpen: () => {
         console.log('[SSE] 连接已打开')
       },
@@ -252,10 +274,95 @@ export default function BossPage() {
       ],
     })
 
+    const progressClient = createSSEWithBackoff(`${API_BASE}/api/boss/stream`, {
+      onError: (e, attempt, delay) => {
+        console.warn(`[Boss SSE] 进度流重连中（第${attempt}次，延迟 ${delay}ms）`, e)
+      },
+      listeners: [
+        {
+          name: 'connected',
+          handler: (event) => {
+            try {
+              const data = JSON.parse(event.data)
+              if (data.status) {
+                applyBossStatus(data.status)
+              }
+            } catch (error) {
+              console.error('[Boss SSE] 解析连接消息失败:', error)
+            }
+          },
+        },
+        {
+          name: 'progress',
+          handler: (event) => {
+            try {
+              const data = JSON.parse(event.data) as {
+                type?: string
+                message?: string
+                current?: number | null
+                total?: number | null
+              }
+              if (data.type === 'paused') {
+                setTaskStatus('paused')
+                setProgressMessage(null)
+                setPauseInfo((prev) => ({
+                  ...(prev ?? {}),
+                  message:
+                    data.message ||
+                    '检测到 Boss 直聘滑块验证，已暂停爬取进程。请在 Chrome 浏览器中手动完成验证后点击“继续投递”。',
+                  jobIndex: data.current ?? prev?.jobIndex,
+                  totalJobs: data.total ?? prev?.totalJobs,
+                  error: null,
+                }))
+                syncBossStatus()
+              } else if (data.type === 'success') {
+                setTaskStatus('idle')
+                setPauseInfo(null)
+                setProgressMessage(null)
+                setSaveResult({
+                  success: true,
+                  title: '投递完成',
+                  message: data.message || 'Boss投递任务已完成。',
+                })
+                setShowSaveDialog(true)
+              } else if (data.type === 'error') {
+                setTaskStatus('idle')
+                setPauseInfo(null)
+                setProgressMessage(null)
+                setSaveResult({
+                  success: false,
+                  title: '投递异常',
+                  message: data.message || 'Boss投递任务执行失败。',
+                })
+                setShowSaveDialog(true)
+              } else if (data.type === 'warning') {
+                setProgressMessage(data.message || null)
+                syncBossStatus()
+              } else {
+                setTaskStatus('running')
+                setPauseInfo(null)
+                if (data.message) {
+                  const suffix =
+                    data.current != null && data.total != null && data.total > 0
+                      ? `（${data.current}/${data.total}）`
+                      : ''
+                  setProgressMessage(`${data.message}${suffix}`)
+                }
+              }
+            } catch (error) {
+              console.error('[Boss SSE] 解析进度消息失败:', error)
+            }
+          },
+        },
+        { name: 'ping', handler: () => {} },
+      ],
+    })
+
     return () => {
-      client.close()
+      loginClient.close()
+      progressClient.close()
     }
-  }, [])
+  }, [applyBossStatus, syncBossStatus])
 
   const fetchAllData = async () => {
     try {
@@ -638,7 +745,9 @@ export default function BossPage() {
 
   const handleStartDelivery = async () => {
     try {
-      setIsDelivering(true)
+      setTaskStatus('running')
+      setPauseInfo(null)
+      setProgressMessage('正在启动Boss任务...')
       await handleSave(true)
       const response = await fetch(`${API_BASE}/api/boss/start`, {
         method: 'POST',
@@ -647,6 +756,10 @@ export default function BossPage() {
 
       if (data.success) {
         // 启动成功：不弹框，进度通过 SSE 推送
+      } else if (data.status === 'paused') {
+        await syncBossStatus()
+        setSaveResult({ success: false, title: '任务已暂停', message: data.message || '请先完成滑块验证后继续投递' })
+        setShowSaveDialog(true)
       } else {
         // 启动失败必须让用户看见。
         // 之前这里只写 console.warn，后端返回"请先登录"或"任务已在运行中"时，
@@ -654,7 +767,8 @@ export default function BossPage() {
         console.warn('启动失败：', data.message)
         setSaveResult({ success: false, title: '启动失败', message: data.message || '启动投递失败，请查看后端日志' })
         setShowSaveDialog(true)
-        setIsDelivering(false)
+        setTaskStatus('idle')
+        setProgressMessage(null)
       }
     } catch (error) {
       console.error('Failed to start delivery:', error)
@@ -664,7 +778,50 @@ export default function BossPage() {
         message: `无法连接后端服务（${API_BASE}），请确认服务已启动`,
       })
       setShowSaveDialog(true)
-      setIsDelivering(false)
+      setTaskStatus('idle')
+      setProgressMessage(null)
+    }
+  }
+
+  const handleResumeDelivery = async () => {
+    setResumingDelivery(true)
+    setPauseInfo((prev) => (prev ? { ...prev, error: null } : prev))
+    try {
+      const response = await fetch(`${API_BASE}/api/boss/resume`, {
+        method: 'POST',
+      })
+      const data = await response.json().catch(() => ({}))
+      if (response.ok && data.success) {
+        setTaskStatus('running')
+        setPauseInfo(null)
+        setProgressMessage('正在从断点恢复任务...')
+      } else if (data.status === 'still_verifying') {
+        setTaskStatus('paused')
+        setPauseInfo((prev) => ({
+          ...(prev ?? {}),
+          message:
+            prev?.message ||
+            '检测到 Boss 直聘滑块验证，已暂停爬取进程。请在 Chrome 浏览器中手动完成验证后点击“继续投递”。',
+          error: data.message || '浏览器仍停留在滑块验证页，请先完成滑块验证。',
+        }))
+      } else {
+        await syncBossStatus()
+        setSaveResult({
+          success: false,
+          title: '恢复失败',
+          message: data.message || '无法恢复投递任务，请检查后端日志。',
+        })
+        setShowSaveDialog(true)
+      }
+    } catch (error) {
+      console.error('Failed to resume delivery:', error)
+      setPauseInfo((prev) =>
+        prev
+          ? { ...prev, error: `无法连接后端服务（${API_BASE}），请确认服务已启动` }
+          : prev
+      )
+    } finally {
+      setResumingDelivery(false)
     }
   }
 
@@ -677,16 +834,22 @@ export default function BossPage() {
 
       if (data.success) {
         // 停止成功：不弹框
-        setIsDelivering(false)
+        setTaskStatus('idle')
+        setPauseInfo(null)
+        setProgressMessage(null)
       } else {
         // 停止失败：也要将状态设置为未投递（因为可能任务已经结束）
         console.warn('停止失败：', data.message)
-        setIsDelivering(false)
+        setTaskStatus('idle')
+        setPauseInfo(null)
+        setProgressMessage(null)
       }
     } catch (error) {
       console.error('Failed to stop delivery:', error)
       // 停止失败：也要将状态设置为未投递
-      setIsDelivering(false)
+      setTaskStatus('idle')
+      setPauseInfo(null)
+      setProgressMessage(null)
     }
   }
 
@@ -696,7 +859,9 @@ export default function BossPage() {
       const data = await response.json()
       if (data.success) {
         setIsLoggedIn(false)
-        setIsDelivering(false)
+        setTaskStatus('idle')
+        setPauseInfo(null)
+        setProgressMessage(null)
         console.info('已退出登录，数据库Cookie已置空')
         setLogoutResult({ success: true, message: '已退出登录，Cookie已清空。' })
         setShowLogoutResultDialog(true)
@@ -739,7 +904,26 @@ export default function BossPage() {
                   <BiPlay className="mr-1" /> 请先登录Boss
                 </Button>
               </>
-            ) : isDelivering ? (
+            ) : taskStatus === 'paused' ? (
+              <>
+                <Button
+                  onClick={handleResumeDelivery}
+                  disabled={resumingDelivery}
+                  size="sm"
+                  className="rounded-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105"
+                >
+                  <BiPlay className="mr-1" /> {resumingDelivery ? '检查验证中...' : '继续投递'}
+                </Button>
+                <Button
+                  onClick={handleStopDelivery}
+                  size="sm"
+                  variant="outline"
+                  className="rounded-full border-red-300 text-red-600 hover:bg-red-50 px-4 shadow"
+                >
+                  <BiStop className="mr-1" /> 取消任务
+                </Button>
+              </>
+            ) : taskStatus === 'running' ? (
               <Button onClick={handleStopDelivery} size="sm" className="rounded-full bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
                 <BiStop className="mr-1" /> 停止投递
               </Button>
@@ -757,6 +941,60 @@ export default function BossPage() {
           </div>
         }
       />
+
+      {taskStatus === 'paused' && pauseInfo && (
+        <Card className="border-amber-300 bg-amber-50/90 dark:border-amber-700 dark:bg-amber-950/30 shadow-md">
+          <CardContent className="pt-6">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <div className="space-y-1">
+                  <div className="font-semibold text-amber-900 dark:text-amber-200">
+                    触发 Boss 直聘滑块验证，爬取进程已暂停
+                  </div>
+                  <p className="text-sm text-amber-800 dark:text-amber-300">{pauseInfo.message}</p>
+                  {(pauseInfo.keyword || (pauseInfo.totalJobs != null && pauseInfo.totalJobs > 0)) && (
+                    <p className="text-xs text-amber-700/90 dark:text-amber-400/90">
+                      {pauseInfo.keyword ? `当前关键词：${pauseInfo.keyword}` : ''}
+                      {pauseInfo.keyword && pauseInfo.totalJobs != null && pauseInfo.totalJobs > 0 ? ' ｜ ' : ''}
+                      {pauseInfo.totalJobs != null && pauseInfo.totalJobs > 0
+                        ? `岗位进度：${pauseInfo.jobIndex ?? 0} / ${pauseInfo.totalJobs}`
+                        : ''}
+                    </p>
+                  )}
+                  {pauseInfo.error && (
+                    <p className="text-sm font-medium text-red-600 dark:text-red-400">{pauseInfo.error}</p>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  onClick={handleResumeDelivery}
+                  disabled={resumingDelivery}
+                  size="sm"
+                  className="rounded-full bg-amber-600 hover:bg-amber-700 text-white px-4"
+                >
+                  <BiPlay className="mr-1" /> {resumingDelivery ? '检查验证中...' : '我已完成验证，继续投递'}
+                </Button>
+                <Button
+                  onClick={handleStopDelivery}
+                  size="sm"
+                  variant="outline"
+                  className="rounded-full border-amber-400 text-amber-900 hover:bg-amber-100 dark:text-amber-200 dark:hover:bg-amber-900/40 px-4"
+                >
+                  <BiStop className="mr-1" /> 结束任务
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {taskStatus === 'running' && progressMessage && (
+        <div className="rounded-lg border border-teal-200 bg-teal-50/70 px-4 py-2.5 text-sm text-teal-900 dark:border-teal-800 dark:bg-teal-950/30 dark:text-teal-200">
+          当前进度：{progressMessage}
+        </div>
+      )}
 
       <Tabs defaultValue="config" className="w-full">
         <TabsList className="grid w-full grid-cols-2">
@@ -1397,71 +1635,18 @@ export default function BossPage() {
       )}
 
       {/* Boss 直聘扫码登录弹框 */}
-      {showQrModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-          <div className="bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl w-full max-w-md border border-gray-200 dark:border-neutral-800 animate-in fade-in zoom-in-95">
-            <Card className="border-0">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-lg flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2">
-                    <BiQrScan className="text-teal-500" />
-                    Boss直聘扫码登录
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowQrModal(false)}
-                    className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    aria-label="关闭"
-                  >
-                    <BiX className="text-xl" />
-                  </button>
-                </CardTitle>
-                <CardDescription>
-                  请使用 Boss直聘 APP 扫描下方二维码，手机确认登录后弹窗会自动关闭
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex min-h-[260px] items-center justify-center rounded-xl border bg-muted/20 p-4">
-                  {qrImage ? (
-                    <img
-                      src={qrImage}
-                      alt="Boss直聘登录二维码"
-                      className="max-h-[340px] w-auto rounded-lg border bg-white p-2 object-contain shadow-sm"
-                    />
-                  ) : qrLoading ? (
-                    <p className="text-sm text-muted-foreground">正在加载二维码，请稍候...</p>
-                  ) : (
-                    <p className="text-sm text-red-500 text-center">{qrError || '未能加载二维码'}</p>
-                  )}
-                </div>
-                {qrError && qrImage && (
-                  <p className="text-xs text-red-500 text-center">{qrError}</p>
-                )}
-                <div className="flex justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={qrLoading}
-                    onClick={() => fetchBossQrCode(true)}
-                    className="rounded-full px-4"
-                  >
-                    <BiRefresh className={`mr-1 ${qrLoading ? 'animate-spin' : ''}`} />
-                    {qrLoading ? '刷新中...' : '刷新二维码'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setShowQrModal(false)}
-                    className="rounded-full px-4"
-                  >
-                    关闭
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      )}
+      <PlatformQrLoginModal
+        open={showQrModal}
+        onClose={() => setShowQrModal(false)}
+        platformName="Boss直聘"
+        qrEndpoint="/api/boss/qrcode"
+        scanHint="请使用 Boss直聘 APP 扫描下方二维码，手机确认登录后弹窗会自动关闭"
+        isLoggedIn={isLoggedIn}
+        onLoggedInDetected={() => {
+          setIsLoggedIn(true)
+          setCheckingLogin(false)
+        }}
+      />
     </div>
   )
 }

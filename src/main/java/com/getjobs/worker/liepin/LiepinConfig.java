@@ -25,4 +25,9 @@ public class LiepinConfig {
      */
     private String salary;
 
+    /**
+     * 调试模式：仅扫描岗位不投递
+     */
+    private Boolean debugger;
+
 }

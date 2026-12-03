@@ -300,6 +300,11 @@ public class ZhiLian {
                 }
             }
 
+            if (Boolean.TRUE.equals(config.getDebugger())) {
+                log.info("调试模式：智联招聘本页已保存 {} 条岗位，跳过投递", toInsert.size());
+                return true;
+            }
+
             for (PageJob pj : jobs) {
                 if (shouldStop()) {
                     sendProgress("用户取消投递或已达上限", null, null);

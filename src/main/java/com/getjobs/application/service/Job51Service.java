@@ -46,8 +46,12 @@ public class Job51Service {
             config.setKeywords(new ArrayList<>());
             config.setJobArea(new ArrayList<>());
             config.setSalary(new ArrayList<>());
+            config.setDebugger(true);
             return config;
         }
+
+        // 调试模式未设置时默认开启（仅扫描不投递）
+        config.setDebugger(entity.getDebugger() == null || entity.getDebugger() == 1);
 
         // 关键词解析
         config.setKeywords(parseListString(entity.getKeywords()));
@@ -167,6 +171,7 @@ public class Job51Service {
         // 仅确保表存在；城市选项完全由数据库维护
         ensureJob51OptionTable();
         ensureJob51DataTable();
+        ConfigSchemaSupport.ensureDebuggerColumn(dataSource, "job51_config");
     }
 
     private void ensureJob51OptionTable() {
@@ -228,6 +233,7 @@ public class Job51Service {
             toInsert.setKeywords(incoming.getKeywords());
             toInsert.setJobArea(incoming.getJobArea());
             toInsert.setSalary(incoming.getSalary());
+            toInsert.setDebugger(incoming.getDebugger() != null ? incoming.getDebugger() : 1);
             toInsert.setCreatedAt(now);
             toInsert.setUpdatedAt(now);
             job51ConfigMapper.insert(toInsert);
@@ -239,6 +245,7 @@ public class Job51Service {
             if (incoming.getKeywords() != null) toUpdate.setKeywords(incoming.getKeywords());
             if (incoming.getJobArea() != null) toUpdate.setJobArea(incoming.getJobArea());
             if (incoming.getSalary() != null) toUpdate.setSalary(incoming.getSalary());
+            if (incoming.getDebugger() != null) toUpdate.setDebugger(incoming.getDebugger());
             toUpdate.setCreatedAt(first.getCreatedAt());
             toUpdate.setUpdatedAt(now);
             job51ConfigMapper.updateById(toUpdate);

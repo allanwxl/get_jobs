@@ -212,7 +212,8 @@ public class Job51 {
                     return;
                 }
 
-                sendProgress(String.format("正在投递第%d页", pageNum), pageNum, DEFAULT_MAX_PAGE);
+                boolean debugMode = Boolean.TRUE.equals(config.getDebugger());
+                sendProgress(String.format(debugMode ? "正在扫描（调试模式）第%d页" : "正在投递第%d页", pageNum), pageNum, DEFAULT_MAX_PAGE);
                 currentPageNum = pageNum;
 
                 // 跳转到指定页码
@@ -252,6 +253,10 @@ public class Job51 {
      */
     private void deliverCurrentPage() {
         try {
+            if (Boolean.TRUE.equals(config.getDebugger())) {
+                log.info("调试模式：51job 第{}页仅扫描入库，跳过勾选与批量投递", currentPageNum);
+                return;
+            }
             PlaywrightUtil.sleep(1);
 
             // 查找所有职位的checkbox

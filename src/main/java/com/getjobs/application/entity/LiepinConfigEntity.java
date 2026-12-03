@@ -23,6 +23,9 @@ public class LiepinConfigEntity {
     /** 薪资代码或范围 */
     private String salaryCode;
 
+    /** 调试模式：1开启(仅扫描不投递)，0关闭 */
+    private Integer debugger;
+
     /** 创建时间 */
     private LocalDateTime createdAt;
 

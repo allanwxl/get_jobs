@@ -61,6 +61,7 @@ type PagedResult = {
 }
 
 import { API_BASE } from "@/lib/api"
+import { downloadCsv } from "@/lib/csv"
 const CATEGORY_COLORS = [
   "#3b82f6",
   "#10b981",
@@ -331,6 +332,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
 
       const header = [
         "公司名称",
+        "行业",
         "岗位名称",
         "薪资",
         "工作地点",
@@ -343,6 +345,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
       ]
       const rows = all.map((it) => [
         it.compName || "",
+        it.compIndustry || "",
         it.jobTitle || "",
         it.jobSalaryText || "",
         it.jobArea || "",
@@ -353,16 +356,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         it.jobLink || "",
         it.createTime || "",
       ])
-      const csv = [header, ...rows]
-        .map((r) => r.map((v) => (String(v).includes(",") ? `"${String(v).replace(/"/g, '""')}"` : String(v))).join(","))
-        .join("\n")
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url
-      a.download = `liepin_jobs_${new Date().toISOString().slice(0, 10)}.csv`
-      a.click()
-      URL.revokeObjectURL(url)
+      downloadCsv(`liepin_jobs_${new Date().toISOString().slice(0, 10)}.csv`, header, rows)
     } catch (e) {
       console.error("export CSV failed", e)
       alert("导出失败，请稍后重试")

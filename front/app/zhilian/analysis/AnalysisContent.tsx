@@ -54,6 +54,7 @@ type PagedResult = {
 }
 
 import { API_BASE } from "@/lib/api"
+import { downloadCsv } from "@/lib/csv"
 
 const CATEGORY_COLORS = [
   "#3b82f6",
@@ -353,16 +354,7 @@ export default function AnalysisContent({ showHeader = false }: { showHeader?: b
         formatDateOnly(it.createTime),
       ])
 
-      const csv = [header.join(","), ...rows.map((r) => r.map((v) => String(v).replace(/"/g, '""')).join(","))].join("\n")
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement("a")
-      a.href = url
-      a.download = `zhilian_jobs_${Date.now()}.csv`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+      downloadCsv(`zhilian_jobs_${Date.now()}.csv`, header, rows)
     } catch (e) {
       console.error("export csv failed", e)
     } finally {

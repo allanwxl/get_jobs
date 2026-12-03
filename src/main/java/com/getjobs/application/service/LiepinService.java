@@ -77,6 +77,7 @@ public class LiepinService {
         } catch (Exception e) {
             log.warn("创建 liepin_data 表失败: {}", e.getMessage());
         }
+        ConfigSchemaSupport.ensureDebuggerColumn(dataSource, "liepin_config");
     }
 
     /**
@@ -289,6 +290,9 @@ public class LiepinService {
         }
         if (config.getSalaryCode() != null) {
             existing.setSalaryCode(config.getSalaryCode());
+        }
+        if (config.getDebugger() != null) {
+            existing.setDebugger(config.getDebugger());
         }
         existing.setUpdatedAt(LocalDateTime.now());
         liepinConfigMapper.updateById(existing);

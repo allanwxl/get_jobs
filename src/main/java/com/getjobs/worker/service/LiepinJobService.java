@@ -69,9 +69,12 @@ public class LiepinJobService implements JobPlatformService {
 
             // 加载配置（统一通过 ConfigService 从专表读取）
             LiepinConfig config = configService.getLiepinConfig();
-            progressCallback.accept(JobProgressMessage.info(PLATFORM, "配置加载成功"));
+            boolean debugMode = Boolean.TRUE.equals(config.getDebugger());
+            log.info("猎聘配置加载完成: debugger={}, keywords={}", debugMode, config.getKeywords());
+            progressCallback.accept(JobProgressMessage.info(PLATFORM,
+                    debugMode ? "配置加载成功（当前为调试模式：仅扫描岗位，不投递）" : "配置加载成功（正常投递模式）"));
 
-            progressCallback.accept(JobProgressMessage.info(PLATFORM, "开始投递任务..."));
+            progressCallback.accept(JobProgressMessage.info(PLATFORM, debugMode ? "开始扫描任务..." : "开始投递任务..."));
 
             // 创建并执行 Bean
             Liepin.ProgressCallback cb = (message, current, total) -> {

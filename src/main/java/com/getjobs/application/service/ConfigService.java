@@ -264,6 +264,9 @@ public class ConfigService {
             config.setSalary((codeByName != null && !codeByName.isEmpty()) ? codeByName : salaryCode.trim());
         }
 
+        // 调试模式未设置时默认开启（仅扫描不投递）
+        config.setDebugger(entity == null || entity.getDebugger() == null || entity.getDebugger() == 1);
+
         return config;
     }
 

@@ -59,7 +59,10 @@ public class BossController {
         });
 
         try {
-            emitter.send(SseEmitter.event().name("connected").data(Map.of("message", "已连接到Boss投递进度推送")));
+            emitter.send(SseEmitter.event().name("connected").data(Map.of(
+                    "message", "已连接到Boss投递进度推送",
+                    "status", bossJobService.getStatus()
+            )));
         } catch (IOException e) {
             log.error("发送SSE连接消息失败", e);
         }
@@ -105,6 +108,12 @@ public class BossController {
                 response.put("runningSeconds", seconds);
                 return ResponseEntity.badRequest().body(response);
             }
+            if (bossJobService.isPaused()) {
+                response.put("success", false);
+                response.put("message", "Boss任务因滑块验证处于暂停状态，请先完成滑块验证后点击“继续投递”，或先取消当前任务");
+                response.put("status", "paused");
+                return ResponseEntity.badRequest().body(response);
+            }
             CompletableFuture.runAsync(() -> bossJobService.executeDelivery(pm -> {
                 sendBossProgress(pm);
                 log.info("[{}] {}", pm.getPlatform(), pm.getMessage());
@@ -123,20 +132,71 @@ public class BossController {
         }
     }
 
+    /** POST - 从滑块暂停断点恢复Boss投递任务 */
+    @PostMapping("/resume")
+    public ResponseEntity<Map<String, Object>> resumeBoss() {
+        Map<String, Object> response = new HashMap<>();
+        try {
+            if (!playwrightManager.isLoggedIn("boss")) {
+                response.put("success", false);
+                response.put("message", "请先登录Boss直聘");
+                response.put("status", "not_logged_in");
+                return ResponseEntity.badRequest().body(response);
+            }
+            if (bossJobService.isRunning()) {
+                response.put("success", false);
+                response.put("message", "Boss任务正在运行中，无需恢复");
+                response.put("status", "running");
+                return ResponseEntity.badRequest().body(response);
+            }
+            if (!bossJobService.isPaused()) {
+                response.put("success", false);
+                response.put("message", "当前没有处于暂停状态的Boss任务");
+                response.put("status", "idle");
+                return ResponseEntity.badRequest().body(response);
+            }
+            if (bossJobService.isBossOnSecurityVerifyPage()) {
+                response.put("success", false);
+                response.put("message", "检测到浏览器仍停留在滑块验证页，请先在 Chrome 浏览器中完成滑块验证后再点击继续投递");
+                response.put("status", "still_verifying");
+                return ResponseEntity.badRequest().body(response);
+            }
+            CompletableFuture.runAsync(() -> bossJobService.resumeDelivery(pm -> {
+                sendBossProgress(pm);
+                log.info("[{}] {}", pm.getPlatform(), pm.getMessage());
+            }));
+            response.put("success", true);
+            response.put("message", "Boss任务已从断点恢复执行");
+            response.put("status", "resumed");
+            log.info("通过API恢复Boss任务成功");
+            return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            log.error("恢复Boss任务失败", e);
+            response.put("success", false);
+            response.put("message", "恢复Boss任务失败: " + e.getMessage());
+            response.put("error", e.getClass().getSimpleName());
+            return ResponseEntity.internalServerError().body(response);
+        }
+    }
+
     /** POST - 停止Boss投递任务 */
     @PostMapping("/stop")
     public ResponseEntity<Map<String, Object>> stopBoss() {
         Map<String, Object> response = new HashMap<>();
         try {
-            if (!bossJobService.isRunning()) {
+            boolean wasPaused = !bossJobService.isRunning() && bossJobService.isPaused();
+            if (!bossJobService.isRunning() && !bossJobService.isPaused()) {
                 response.put("success", false);
-                response.put("message", "没有正在运行的Boss任务");
+                response.put("message", "没有正在运行或已暂停的Boss任务");
                 return ResponseEntity.badRequest().body(response);
             }
             bossJobService.stopDelivery();
+            if (wasPaused) {
+                sendBossProgress(JobProgressMessage.warning("boss", "已取消暂停的Boss投递任务"));
+            }
             response.put("success", true);
-            response.put("message", "Boss任务停止请求已发送");
-            log.info("通过API停止Boss任务");
+            response.put("message", wasPaused ? "已取消暂停的Boss任务" : "Boss任务停止请求已发送");
+            log.info("通过API停止Boss任务 (wasPaused={})", wasPaused);
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             log.error("停止Boss任务失败", e);
@@ -151,6 +211,7 @@ public class BossController {
     public ResponseEntity<Map<String, Object>> logoutBoss() {
         Map<String, Object> response = new HashMap<>();
         try {
+            bossJobService.clearPauseState();
             playwrightManager.setLoginStatus("boss", false);
             cookieService.clearCookieByPlatform("boss", "manual logout");
             try { 

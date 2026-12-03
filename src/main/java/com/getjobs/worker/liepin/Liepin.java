@@ -271,9 +271,10 @@ public class Liepin {
                     }, new Page.WaitForResponseOptions().setTimeout(3000), () -> {});
                 } catch (Exception ignored) {}
             }
-            info(String.format("正在投递【%s】第【%d】页...", cleanKeyword, i + 1));
+            boolean debugMode = Boolean.TRUE.equals(config.getDebugger());
+            info(String.format(debugMode ? "正在扫描（调试模式）【%s】第【%d】页..." : "正在投递【%s】第【%d】页...", cleanKeyword, i + 1));
             submitJob();
-            info(String.format("已投递第【%d】页所有的岗位...", i + 1));
+            info(String.format(debugMode ? "已扫描（调试模式）第【%d】页所有的岗位..." : "已投递第【%d】页所有的岗位...", i + 1));
             
             // 查找下一页按钮（AntD v5 结构）
             paginationBox = page.locator(PAGINATION_BOX);
@@ -509,6 +510,12 @@ public class Liepin {
             }
             if (jobIdForUpdate == null) {
                 jobIdForUpdate = extractJobIdFromCard(currentJobCard);
+            }
+
+            // 调试模式：仅扫描入库，不点击聊一聊投递
+            if (Boolean.TRUE.equals(config.getDebugger())) {
+                log.info("调试模式：仅遍历岗位，不投递 | 公司：{} | 岗位：{}", companyName, jobName);
+                continue;
             }
 
             // 检查按钮文本并点击

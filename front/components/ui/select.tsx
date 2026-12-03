@@ -11,17 +11,32 @@ export interface SelectProps {
   className?: string
   id?: string
   disabled?: boolean
+  placement?: "bottom" | "top" | "auto"
   children?: React.ReactNode
 }
 
 const Select = React.forwardRef<HTMLDivElement, SelectProps>(
-  ({ className, children, value, onChange, placeholder, disabled, id, ...props }, ref) => {
+  ({ className, children, value, onChange, placeholder, disabled, id, placement = "auto", ...props }, ref) => {
     const [open, setOpen] = React.useState(false)
     const [mounted, setMounted] = React.useState(false)
     const wrapperRef = React.useRef<HTMLDivElement>(null)
     const buttonRef = React.useRef<HTMLButtonElement>(null)
     const dropdownRef = React.useRef<HTMLDivElement>(null)
-    const [dropdownPosition, setDropdownPosition] = React.useState({ top: 0, left: 0, width: 0 })
+    const [dropdownPosition, setDropdownPosition] = React.useState<{
+      placement: "bottom" | "top"
+      top: number
+      bottom: number
+      left: number
+      width: number
+      maxHeight: number
+    }>({
+      placement: "bottom",
+      top: 0,
+      bottom: 0,
+      left: 0,
+      width: 0,
+      maxHeight: 224,
+    })
 
     // 确保组件已挂载（解决 SSR 问题）
     React.useEffect(() => {
@@ -38,17 +53,31 @@ const Select = React.forwardRef<HTMLDivElement, SelectProps>(
 
     const emitChange = (val: string) => onChange?.({ target: { value: val } } as any)
 
-    // 计算下拉框位置
+    // 计算下拉/上拉框位置
     const updatePosition = React.useCallback(() => {
       if (buttonRef.current) {
         const rect = buttonRef.current.getBoundingClientRect()
+        const spaceBelow = window.innerHeight - rect.bottom - 12
+        const spaceAbove = rect.top - 12
+        const resolvedPlacement: "bottom" | "top" =
+          placement === "top"
+            ? "top"
+            : placement === "bottom"
+              ? "bottom"
+              : spaceBelow < 220 && spaceAbove > spaceBelow
+                ? "top"
+                : "bottom"
+
         setDropdownPosition({
+          placement: resolvedPlacement,
           top: rect.bottom + 8,
+          bottom: window.innerHeight - rect.top + 8,
           left: rect.left,
           width: rect.width,
+          maxHeight: Math.min(224, Math.max(120, resolvedPlacement === "top" ? spaceAbove : spaceBelow)),
         })
       }
-    }, [])
+    }, [placement])
 
     // 打开时计算位置
     React.useEffect(() => {
@@ -108,7 +137,7 @@ const Select = React.forwardRef<HTMLDivElement, SelectProps>(
             disabled={disabled}
             onClick={() => setOpen((v) => !v)}
             className={cn(
-              "flex h-10 w-full rounded-full px-4 py-2 text-sm pr-8",
+              "flex items-center h-10 w-full rounded-full px-4 py-1 text-sm pr-8",
               "border border-white/40 bg-white/5 shadow-[inset_0_1px_0_rgba(255,255,255,.25)]",
               "transition-all duration-200 hover:bg-white/10 hover:shadow-md",
               disabled ? "cursor-not-allowed opacity-50" : "focus:outline-none focus:ring-2 focus:ring-emerald-400/40 focus:border-emerald-300/60",
@@ -117,18 +146,28 @@ const Select = React.forwardRef<HTMLDivElement, SelectProps>(
               className
             )}
           >
-            <span className="truncate text-sm">{selected ? selected.label : (placeholder ?? '')}</span>
+            <span className="min-w-0 flex-1 truncate text-left text-sm leading-tight">{selected ? selected.label : (placeholder ?? '')}</span>
           </button>
 
           {open && mounted && createPortal(
             <div
               ref={dropdownRef}
               className="dropdown-panel"
-              style={{
-                top: `${dropdownPosition.top}px`,
-                left: `${dropdownPosition.left}px`,
-                width: `${dropdownPosition.width}px`,
-              }}
+              style={
+                dropdownPosition.placement === "top"
+                  ? {
+                      bottom: `${dropdownPosition.bottom}px`,
+                      left: `${dropdownPosition.left}px`,
+                      width: `${dropdownPosition.width}px`,
+                      maxHeight: `${dropdownPosition.maxHeight}px`,
+                    }
+                  : {
+                      top: `${dropdownPosition.top}px`,
+                      left: `${dropdownPosition.left}px`,
+                      width: `${dropdownPosition.width}px`,
+                      maxHeight: `${dropdownPosition.maxHeight}px`,
+                    }
+              }
             >
               <ul className="py-1">
                 {options.map((o) => {
@@ -137,16 +176,18 @@ const Select = React.forwardRef<HTMLDivElement, SelectProps>(
                     <li
                       key={String(o.value)}
                       className={cn(
-                        "group flex items-center justify-between gap-3 px-3 py-2 cursor-pointer transition-all border-b border-white/12 last:border-b-0",
-                        active ? "bg-gradient-to-r from-emerald-500/12 to-cyan-500/12" : "hover:bg-white/12"
+                        "group flex items-center justify-between gap-2 px-3 py-2 cursor-pointer transition-all border-b border-gray-100 dark:border-white/10 last:border-b-0",
+                        active
+                          ? "bg-emerald-50 text-emerald-700 dark:bg-gradient-to-r dark:from-emerald-500/20 dark:to-cyan-500/20 dark:text-emerald-200"
+                          : "hover:bg-gray-100/80 dark:hover:bg-white/10"
                       )}
                       onClick={() => {
                         emitChange(String(o.value))
                         setOpen(false)
                       }}
                     >
-                      <span className="flex items-center gap-3">
-                        <span className={cn("inline-flex h-4 w-4 items-center justify-center rounded-md border border-white/30 bg-white/10 shadow-inner transition-all", active && "bg-emerald-400/60 border-emerald-300/80")}></span>
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span className={cn("inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md border border-gray-300 dark:border-white/30 bg-white/60 dark:bg-white/10 shadow-inner transition-all", active && "bg-emerald-400/70 border-emerald-400")}></span>
                         <span className="text-sm truncate">{o.label}</span>
                       </span>
                     </li>

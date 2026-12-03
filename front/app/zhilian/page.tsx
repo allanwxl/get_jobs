@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from 'react'
 import { createSSEWithBackoff } from '@/lib/sse'
-import { BiLogOut, BiSave, BiBriefcase, BiPlay, BiStop } from 'react-icons/bi'
+import { BiLogOut, BiSave, BiBriefcase, BiPlay, BiStop, BiQrScan } from 'react-icons/bi'
+import PlatformQrLoginModal from '@/app/components/PlatformQrLoginModal'
+import DebuggerModeSwitch from '@/app/components/DebuggerModeSwitch'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -18,6 +20,7 @@ interface ZhilianConfig {
   keywords?: string
   cityCode?: string
   salary?: string
+  debugger?: number
 }
 
 interface Option { name: string; code: string }
@@ -33,8 +36,9 @@ export default function ZhilianPage() {
   const [showLogoutResultDialog, setShowLogoutResultDialog] = useState(false)
   const [logoutResult, setLogoutResult] = useState<{ success: boolean; message: string } | null>(null)
   const [backendAvailable, setBackendAvailable] = useState(true)
+  const [showQrModal, setShowQrModal] = useState(false)
 
-  const [config, setConfig] = useState<ZhilianConfig>({ keywords: '', cityCode: '', salary: '' })
+  const [config, setConfig] = useState<ZhilianConfig>({ keywords: '', cityCode: '', salary: '', debugger: 1 })
   const [options, setOptions] = useState<ZhilianOptions>({ city: [] })
   const [loadingConfig, setLoadingConfig] = useState(true)
 
@@ -120,7 +124,7 @@ export default function ZhilianPage() {
       const res = await fetch(`${API_BASE}/api/zhilian/config`)
       const data = await res.json()
       if (data.config) {
-        const normalized = { ...data.config }
+        const normalized = { ...data.config, debugger: data.config.debugger ?? 1 }
         normalized.keywords = parseKeywordsFromDb(data.config.keywords)
         setConfig(normalized)
       }
@@ -157,6 +161,7 @@ export default function ZhilianPage() {
   const handleStartDelivery = async () => {
     try {
       setIsDelivering(true)
+      await handleSaveConfig(true)
       const response = await fetch(`${API_BASE}/api/zhilian/start`, { method: 'POST' })
       const data = await response.json()
       if (!data.success) setIsDelivering(false)
@@ -198,7 +203,7 @@ export default function ZhilianPage() {
     }
   }
 
-  const handleSaveConfig = async () => {
+  const handleSaveConfig = async (silent = false) => {
     try {
       const payload = { ...config, keywords: serializeKeywordsForDb(config.keywords) }
       const response = await fetch(`${API_BASE}/api/zhilian/config`, {
@@ -209,15 +214,20 @@ export default function ZhilianPage() {
       if (response.ok) {
         try { await fetch(`${API_BASE}/api/cookie/save?platform=zhilian`, { method: 'POST' }) } catch {}
         await fetchAllData()
-        setSaveResult({ success: true, message: '保存成功，配置已更新。' })
-      } else {
+        if (!silent) {
+          setSaveResult({ success: true, message: '保存成功，配置已更新。' })
+          setShowSaveDialog(true)
+        }
+      } else if (!silent) {
         setSaveResult({ success: false, message: '保存失败：后端返回异常状态。' })
+        setShowSaveDialog(true)
       }
-      setShowSaveDialog(true)
     } catch (error) {
       console.error('[智联] 保存配置失败:', error)
-      setSaveResult({ success: false, message: '保存失败：网络或服务异常。' })
-      setShowSaveDialog(true)
+      if (!silent) {
+        setSaveResult({ success: false, message: '保存失败：网络或服务异常。' })
+        setShowSaveDialog(true)
+      }
     }
   }
 
@@ -236,22 +246,27 @@ export default function ZhilianPage() {
                 <BiPlay className="mr-1" /> 检查登录中...
               </Button>
             ) : !isLoggedIn ? (
-              <Button size="sm" disabled className="rounded-full bg-gray-300 text-gray-600 cursor-not-allowed px-4 shadow">
-                <BiPlay className="mr-1" /> 请先登录智联招聘
-              </Button>
+              <>
+                <Button onClick={() => setShowQrModal(true)} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
+                  <BiQrScan className="mr-1" /> 扫码登录
+                </Button>
+                <Button size="sm" disabled className="rounded-full bg-gray-300 text-gray-600 cursor-not-allowed px-4 shadow">
+                  <BiPlay className="mr-1" /> 请先登录智联招聘
+                </Button>
+              </>
             ) : isDelivering ? (
               <Button onClick={handleStopDelivery} size="sm" className="rounded-full bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
                 <BiStop className="mr-1" /> 停止投递
               </Button>
             ) : (
               <Button onClick={handleStartDelivery} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-green-500 hover:from-teal-600 hover:to-green-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
-                <BiPlay className="mr-1" /> 开始投递
+                <BiPlay className="mr-1" /> {(config.debugger ?? 1) === 1 ? '开始扫描（不投递）' : '开始投递'}
               </Button>
             )}
             <Button onClick={() => setShowLogoutDialog(true)} size="sm" className="rounded-full bg-gradient-to-r from-red-500 to-pink-500 hover:from-red-600 hover:to-pink-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
               <BiLogOut className="mr-1" /> 退出登录
             </Button>
-            <Button onClick={handleSaveConfig} size="sm" className="rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 hover:from-blue-600 hover:to-indigo-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
+            <Button onClick={() => handleSaveConfig(false)} size="sm" className="rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 hover:from-blue-600 hover:to-indigo-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
               <BiSave className="mr-1" /> 保存配置
             </Button>
           </div>
@@ -274,9 +289,16 @@ export default function ZhilianPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                <p className="text-sm text-muted-foreground">请在浏览器标签页中登录智联招聘平台，登录成功后系统会自动检测登录状态。</p>
+                <p className="text-sm text-muted-foreground">可直接点击下方“扫码登录智联招聘”在网页内获取二维码扫码，或在服务器本机的自动化 Chrome 标签页中登录，登录成功后系统会自动检测状态。</p>
                 <p className="text-sm text-muted-foreground">登录成功后，点击"开始投递"按钮启动自动投递任务。</p>
                 <p className="text-sm text-muted-foreground">点击"保存配置"按钮可手动保存当前登录相关信息到数据库。</p>
+                {!checkingLogin && !isLoggedIn && (
+                  <div>
+                    <Button onClick={() => setShowQrModal(true)} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white px-4 shadow">
+                      <BiQrScan className="mr-1" /> 扫码登录智联招聘
+                    </Button>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -293,7 +315,13 @@ export default function ZhilianPage() {
               {loadingConfig ? (
                 <p className="text-sm text-muted-foreground">配置加载中...</p>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-6">
+                  <DebuggerModeSwitch
+                    id="zhilianDebuggerMode"
+                    checked={(config.debugger ?? 1) === 1}
+                    onToggle={(checked) => setConfig((c) => ({ ...c, debugger: checked ? 1 : 0 }))}
+                  />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <Label>搜索关键词（逗号分隔）</Label>
                     <Input
@@ -321,6 +349,7 @@ export default function ZhilianPage() {
                       value={config.salary || ''}
                       onChange={(e) => setConfig((c) => ({ ...c, salary: e.target.value }))}
                     />
+                  </div>
                   </div>
                 </div>
               )}
@@ -388,6 +417,18 @@ export default function ZhilianPage() {
           </Card>
         </div>
       )}
+      <PlatformQrLoginModal
+        open={showQrModal}
+        onClose={() => setShowQrModal(false)}
+        platformName="智联招聘"
+        qrEndpoint="/api/zhilian/qrcode"
+        scanHint="请使用 智联招聘 APP 或微信扫描下方二维码，手机确认登录后弹窗会自动关闭"
+        isLoggedIn={isLoggedIn}
+        onLoggedInDetected={() => {
+          setIsLoggedIn(true)
+          setCheckingLogin(false)
+        }}
+      />
     </div>
   )
 }

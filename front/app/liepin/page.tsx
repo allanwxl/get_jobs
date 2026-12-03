@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from 'react'
 import { createSSEWithBackoff } from '@/lib/sse'
-import { BiSearch, BiSave, BiTargetLock, BiMap, BiMoney, BiTime, BiBookmark, BiBarChart, BiPlay, BiStop, BiLogOut, BiBriefcase } from 'react-icons/bi'
+import { BiSearch, BiSave, BiTargetLock, BiMap, BiMoney, BiTime, BiBookmark, BiBarChart, BiPlay, BiStop, BiLogOut, BiBriefcase, BiQrScan } from 'react-icons/bi'
+import PlatformQrLoginModal from '@/app/components/PlatformQrLoginModal'
+import DebuggerModeSwitch from '@/app/components/DebuggerModeSwitch'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -18,6 +20,7 @@ interface LiepinConfig {
   keywords?: string
   city?: string
   salaryCode?: string
+  debugger?: number
 }
 
 interface LiepinOption {
@@ -36,6 +39,7 @@ export default function LiepinPage() {
     keywords: '',
     city: '',
     salaryCode: '',
+    debugger: 1,
   })
   const [options, setOptions] = useState<LiepinOptions>({
     city: [],
@@ -50,6 +54,7 @@ export default function LiepinPage() {
   const [showLogoutDialog, setShowLogoutDialog] = useState(false)
   const [showLogoutResultDialog, setShowLogoutResultDialog] = useState(false)
   const [logoutResult, setLogoutResult] = useState<{ success: boolean; message: string } | null>(null)
+  const [showQrModal, setShowQrModal] = useState(false)
 
   useEffect(() => {
     fetchAllData()
@@ -141,7 +146,7 @@ export default function LiepinPage() {
       console.log('Fetched liepin data:', data)
 
       if (data.config) {
-        const normalized = { ...data.config }
+        const normalized = { ...data.config, debugger: data.config.debugger ?? 1 }
         normalized.keywords = parseKeywordsFromDb(data.config.keywords)
         setConfig(normalized)
         // 检查当前城市是否在选项列表中
@@ -160,7 +165,7 @@ export default function LiepinPage() {
     }
   }
 
-  const handleSave = async () => {
+  const handleSave = async (silent = false) => {
     try {
       const payload = { ...config, keywords: serializeKeywordsForDb(config.keywords) }
       const response = await fetch(`${API_BASE}/api/liepin/config`, {
@@ -180,23 +185,30 @@ export default function LiepinPage() {
         }
 
         fetchAllData()
-        setSaveResult({ success: true, message: '保存成功，配置与Cookie已更新。' })
-        setShowSaveDialog(true)
+        if (!silent) {
+          setSaveResult({ success: true, message: '保存成功，配置与Cookie已更新。' })
+          setShowSaveDialog(true)
+        }
       } else {
         console.warn('保存失败：后端返回非 2xx 状态')
-        setSaveResult({ success: false, message: '保存失败：后端返回异常状态。' })
-        setShowSaveDialog(true)
+        if (!silent) {
+          setSaveResult({ success: false, message: '保存失败：后端返回异常状态。' })
+          setShowSaveDialog(true)
+        }
       }
     } catch (error) {
       console.error('Failed to save config:', error)
-      setSaveResult({ success: false, message: '保存失败：网络或服务异常。' })
-      setShowSaveDialog(true)
+      if (!silent) {
+        setSaveResult({ success: false, message: '保存失败：网络或服务异常。' })
+        setShowSaveDialog(true)
+      }
     }
   }
 
   const handleStartDelivery = async () => {
     try {
       setIsDelivering(true)
+      await handleSave(true)
       const response = await fetch(`${API_BASE}/api/liepin/start`, {
         method: 'POST',
       })
@@ -277,22 +289,27 @@ export default function LiepinPage() {
                 <BiPlay className="mr-1" /> 检查登录中...
               </Button>
             ) : !isLoggedIn ? (
-              <Button size="sm" disabled className="rounded-full bg-gray-300 text-gray-600 cursor-not-allowed px-4 shadow">
-                <BiPlay className="mr-1" /> 请先登录猎聘
-              </Button>
+              <>
+                <Button onClick={() => setShowQrModal(true)} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
+                  <BiQrScan className="mr-1" /> 扫码登录
+                </Button>
+                <Button size="sm" disabled className="rounded-full bg-gray-300 text-gray-600 cursor-not-allowed px-4 shadow">
+                  <BiPlay className="mr-1" /> 请先登录猎聘
+                </Button>
+              </>
             ) : isDelivering ? (
               <Button onClick={handleStopDelivery} size="sm" className="rounded-full bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
                 <BiStop className="mr-1" /> 停止投递
               </Button>
             ) : (
               <Button onClick={handleStartDelivery} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-green-500 hover:from-teal-600 hover:to-green-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
-                <BiPlay className="mr-1" /> 开始投递
+                <BiPlay className="mr-1" /> {(config.debugger ?? 1) === 1 ? '开始扫描（不投递）' : '开始投递'}
               </Button>
             )}
             <Button onClick={() => setShowLogoutDialog(true)} size="sm" className="rounded-full bg-gradient-to-r from-red-500 to-pink-500 hover:from-red-600 hover:to-pink-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
               <BiLogOut className="mr-1" /> 退出登录
             </Button>
-            <Button onClick={handleSave} size="sm" className="rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 hover:from-blue-600 hover:to-indigo-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
+            <Button onClick={() => handleSave(false)} size="sm" className="rounded-full bg-gradient-to-r from-blue-500 to-indigo-500 hover:from-blue-600 hover:to-indigo-600 text-white px-4 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105">
               <BiSave className="mr-1" /> 保存配置
             </Button>
           </div>
@@ -317,9 +334,16 @@ export default function LiepinPage() {
           </CardHeader>
           <CardContent>
             <div className="space-y-4">
-              <p className="text-sm text-muted-foreground">请在浏览器标签页中登录 猎聘 平台，登录成功后系统会自动检测登录状态。</p>
+              <p className="text-sm text-muted-foreground">可直接点击下方“扫码登录猎聘”在网页内获取二维码扫码，或在服务器本机的自动化 Chrome 标签页中登录，登录成功后系统会自动检测状态。</p>
               <p className="text-sm text-muted-foreground">登录成功后，点击“开始投递”按钮启动自动投递任务。</p>
               <p className="text-sm text-muted-foreground">点击“保存配置”按钮可手动保存当前登录相关信息到数据库。</p>
+              {!checkingLogin && !isLoggedIn && (
+                <div>
+                  <Button onClick={() => setShowQrModal(true)} size="sm" className="rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white px-4 shadow">
+                    <BiQrScan className="mr-1" /> 扫码登录猎聘
+                  </Button>
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -333,7 +357,12 @@ export default function LiepinPage() {
             </CardTitle>
             <CardDescription>设置职位搜索关键词和筛选条件</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-6">
+            <DebuggerModeSwitch
+              id="liepinDebuggerMode"
+              checked={(config.debugger ?? 1) === 1}
+              onToggle={(checked) => setConfig((prev) => ({ ...prev, debugger: checked ? 1 : 0 }))}
+            />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-2">
                 <Label htmlFor="keywords">搜索关键词</Label>
@@ -513,6 +542,18 @@ export default function LiepinPage() {
           </div>
         </div>
       )}
+      <PlatformQrLoginModal
+        open={showQrModal}
+        onClose={() => setShowQrModal(false)}
+        platformName="猎聘"
+        qrEndpoint="/api/liepin/qrcode"
+        scanHint="请使用 猎聘 APP 或微信扫描下方二维码，手机确认登录后弹窗会自动关闭"
+        isLoggedIn={isLoggedIn}
+        onLoggedInDetected={() => {
+          setIsLoggedIn(true)
+          setCheckingLogin(false)
+        }}
+      />
     </div>
   )
 }
